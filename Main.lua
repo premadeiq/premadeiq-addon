@@ -301,6 +301,10 @@ f:SetScript("OnEvent", function(self, event, arg1, ...)
             -- Same free trigger for the premade alert: catches a late-arriving
             -- enemy roster the instant it populates, not just at fixed ticks.
             if ns.PremadeAlert then ns.PremadeAlert:OnBattlefieldScoreUpdate() end
+        elseif ns.Collector:IsTrackedMatch() then
+            -- Regular BG, record only: the starting roster is the one thing
+            -- taken live. Deserter and the premade alert stay Epic-only.
+            ns.Collector:OnBattlefieldScoreUpdate()
         end
 
     elseif event == "PVP_MATCH_COMPLETE" then
@@ -311,7 +315,8 @@ f:SetScript("OnEvent", function(self, event, arg1, ...)
             -- empty, live read still inside the BG) and the post-match
             -- teleport race (live read already in a capital, ctx remembers).
             local liveID  = select(8, GetInstanceInfo())
-            local allowed = ns.Collector:IsEBGMatch() or ns.IsEBGInstanceID(liveID)
+            -- Epic or regular (record only); arenas and unknown maps never.
+            local allowed = ns.Collector:IsTrackedMatch() or ns.IsTrackedBGInstanceID(liveID)
             snapshotDone = true
             if allowed then
                 -- After /reload ctx is empty and only liveID admitted us —
@@ -330,7 +335,7 @@ f:SetScript("OnEvent", function(self, event, arg1, ...)
                     end
                 end)
             else
-                ns.Collector:Debug(("COMPLETE skipped: non-EBG (instance=%s)")
+                ns.Collector:Debug(("COMPLETE skipped: untracked (instance=%s)")
                     :format(tostring(liveID)))
             end
         end

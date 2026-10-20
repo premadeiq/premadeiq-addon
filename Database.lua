@@ -32,7 +32,7 @@ local ADDON, ns = ...
 --   -- outside a match. NOT part of schemaVersion: it is optional state, and
 --   -- Init creates missing keys lazily, so no migration is involved.
 --   activeMatch = { startedAt, battleStart, instanceMapID, savedAt,
---                   isRated, isBlitz, isEpic, matchType },
+--                   isRated, isBlitz, isBrawl, matchType },
 -- }
 
 local SCHEMA_VERSION   = 3

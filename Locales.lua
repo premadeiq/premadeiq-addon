@@ -171,7 +171,7 @@ local en = {
 
     -- Welcome dialog
     ["WelcomeTitle"]   = "PremadeIQ installed!",
-    ["WelcomeBody"]    = "PremadeIQ records post-match Epic BG stats into your SavedVariables.\n\n"
+    ["WelcomeBody"]    = "PremadeIQ records post-match Epic BG stats into your SavedVariables\n(regular BGs too, kept apart: premades and odds are Epic-only).\n\n"
         .. "The premade warnings stay silent until you connect: the list of known\n"
         .. "premades is community data, and it arrives with the Uploader.\n\n"
         .. "  1. Install PremadeIQ Uploader (a Discord account is enough —\n"
@@ -319,7 +319,7 @@ local ruRU = {
         .. "  /piq version          — версия",
 
     ["WelcomeTitle"]   = "PremadeIQ установлен!",
-    ["WelcomeBody"]    = "PremadeIQ записывает статистику эпических боёв в ваши SavedVariables.\n\n"
+    ["WelcomeBody"]    = "PremadeIQ записывает статистику эпических боёв в ваши SavedVariables\n(обычные БГ тоже, но отдельно: премейды и шансы — только в эпиках).\n\n"
         .. "Предупреждения о премейдах будут молчать, пока ты не подключишься:\n"
         .. "список известных премейдов — это данные сообщества, и приносит их Uploader.\n\n"
         .. "  1. Установи PremadeIQ Uploader (хватит аккаунта Discord —\n"
@@ -394,7 +394,7 @@ local deDE = {
         .. "  /piq version          — Version",
 
     ["WelcomeTitle"]   = "PremadeIQ installiert!",
-    ["WelcomeBody"]    = "PremadeIQ zeichnet Statistiken epischer Schlachtfelder in deinen SavedVariables auf.\n\n"
+    ["WelcomeBody"]    = "PremadeIQ zeichnet Statistiken epischer Schlachtfelder in deinen SavedVariables auf\n(normale BGs getrennt mit: Premades und Chancen nur in epischen).\n\n"
         .. "Die Premade-Hinweise bleiben stumm, bis du dich verbindest: Die Liste\n"
         .. "bekannter Premades sind Community-Daten und kommt mit dem Uploader.\n\n"
         .. "  1. Installiere PremadeIQ Uploader (ein Discord-Konto genügt —\n"
@@ -510,7 +510,7 @@ local frFR = {
         .. "  /piq version          — version",
 
     ["WelcomeTitle"]   = "PremadeIQ installé !",
-    ["WelcomeBody"]    = "PremadeIQ enregistre les stats des BG épiques dans vos SavedVariables.\n\n"
+    ["WelcomeBody"]    = "PremadeIQ enregistre les stats des BG épiques dans vos SavedVariables\n(les BG normaux aussi, à part : premades et chances seulement en épique).\n\n"
         .. "Les alertes premade restent muettes tant que vous n'êtes pas connecté :\n"
         .. "la liste des premades connus vient de la communauté, via l'Uploader.\n\n"
         .. "  1. Installez PremadeIQ Uploader (un compte Discord suffit —\n"
@@ -626,7 +626,7 @@ local esES = {
         .. "  /piq version          — versión",
 
     ["WelcomeTitle"]   = "¡PremadeIQ instalado!",
-    ["WelcomeBody"]    = "PremadeIQ registra las estadísticas de los BG épicos en tus SavedVariables.\n\n"
+    ["WelcomeBody"]    = "PremadeIQ registra las estadísticas de los BG épicos en tus SavedVariables\n(los BG normales también, aparte: premades y probabilidades solo en épicos).\n\n"
         .. "Los avisos de premade seguirán en silencio hasta que te conectes:\n"
         .. "la lista de premades conocidos es dato de la comunidad y llega con el Uploader.\n\n"
         .. "  1. Instala PremadeIQ Uploader (basta una cuenta de Discord —\n"
@@ -821,7 +821,7 @@ local itIT = {
     ["PremadeNone"]                = "Nessun capo premade noto in questa partita",
     ["Samples"]                    = "righe",
     ["UploaderURL"]                = "Download dell'Uploader:\nhttps://premade.online/go",
-    ["WelcomeBody"]                = "PremadeIQ registra le statistiche dei BG epici nei tuoi SavedVariables.\n\nGli avvisi sui premade restano muti finché non ti colleghi: l'elenco dei premade noti è un dato della comunità e arriva con l'Uploader.\n\n  1. Installa PremadeIQ Uploader (basta un account Discord — non devi entrare da nessuna parte)\n  2. Gioca un BG epico e lascialo caricare\n\nUn BG epico portato a termine a settimana tiene tutto aperto: avvisi sui premade, classifica completa, disertori. Gratis.\n\nCinque a settimana aprono il resto del sito: ricerca giocatore, analisi delle partite, capi nemici. Anche questo gratis.\nUsa /piq uploader per rivedere il link.",
+    ["WelcomeBody"]                = "PremadeIQ registra le statistiche dei BG epici nei tuoi SavedVariables\n(anche i BG normali, a parte: premade e probabilità solo negli epici).\n\nGli avvisi sui premade restano muti finché non ti colleghi: l'elenco dei premade noti è un dato della comunità e arriva con l'Uploader.\n\n  1. Installa PremadeIQ Uploader (basta un account Discord — non devi entrare da nessuna parte)\n  2. Gioca un BG epico e lascialo caricare\n\nUn BG epico portato a termine a settimana tiene tutto aperto: avvisi sui premade, classifica completa, disertori. Gratis.\n\nCinque a settimana aprono il resto del sito: ricerca giocatore, analisi delle partite, capi nemici. Anche questo gratis.\nUsa /piq uploader per rivedere il link.",
     ["WelcomeTitle"]               = "PremadeIQ installato!",
     ["CmdHelp"]                    = "|cff33ff99PremadeIQ|r comandi:\n  /piq status           — mostra la dimensione del database\n  /piq uploader         — mostra il link di download dell'Uploader\n  /piq snapshot         — forza l'acquisizione (in campo di battaglia)\n  /piq premade          — controlla i premade noti nella squadra avversaria\n  /piq copy             — copia l'ultimo avviso premade per la chat\n  /piq debug on|off     — attiva o disattiva il debug\n  /piq reset confirm    — cancella il database\n  /piq version          — mostra la versione",
     ["Confirm reset"]              = "Vuoi davvero cancellare il database di PremadeIQ? Scrivi /piq reset confirm per procedere.",

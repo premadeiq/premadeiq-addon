@@ -18,11 +18,62 @@ ns.EBG_INSTANCE_IDS = {
     [1191] = true,  -- Ашран
     [2118] = true,  -- Битва за озеро Ледяных Оков
     [2197] = true,  -- Месть Коррака (сезонный Альтерак)
-    [2799] = true,  -- Зубец убийцы (Deephaul Ravine)
+    [2799] = true,  -- Зубец убийцы (Slayer's Rise, Midnight 40v40)
 }
 
 function ns.IsEBGInstanceID(id)
     return id ~= nil and ns.EBG_INSTANCE_IDS[id] == true
+end
+
+-- Regular (10/15-a-side) battleground instance ids → players per side. Mirror
+-- of the server's integrity.REGULAR_BG_MAPS. RECORDED ONLY: the snapshot and the
+-- starting roster are written and uploaded, the server stores them apart from
+-- the Epic data, and every live feature (premade alert, deserter capture,
+-- crowns, the odds line) stays Epic-only — their thresholds are tuned on
+-- 40-a-side boards. Rated BGs and Solo Blitz run on these same maps and are
+-- told apart by the bracket. docs/plans/2026-10-20-regular-bg-premades.md
+ns.REGULAR_BG_INSTANCE_IDS = {
+    [2106] = 10,  -- Warsong Gulch
+    [726]  = 10,  -- Twin Peaks
+    [761]  = 10,  -- Battle for Gilneas
+    [727]  = 10,  -- Silvershard Mines
+    [998]  = 10,  -- Temple of Kotmogu
+    [1803] = 10,  -- Seething Shore
+    [2656] = 10,  -- Deephaul Ravine
+    [968]  = 10,  -- Eye of the Storm (rated)
+    [2107] = 15,  -- Arathi Basin
+    [566]  = 15,  -- Eye of the Storm
+    [2245] = 15,  -- Deepwind Gorge
+    [607]  = 15,  -- Strand of the Ancients
+}
+
+function ns.IsRegularBGInstanceID(id)
+    return id ~= nil and ns.REGULAR_BG_INSTANCE_IDS[id] ~= nil
+end
+
+-- Any battleground we record at all: Epic or regular.
+function ns.IsTrackedBGInstanceID(id)
+    return ns.IsEBGInstanceID(id) or ns.IsRegularBGInstanceID(id)
+end
+
+-- Players per side the map is built for: 40 on an Epic, the table value on a
+-- regular map, nil for anything else.
+function ns.BGTeamSize(id)
+    if ns.IsEBGInstanceID(id) then return 40 end
+    return id ~= nil and ns.REGULAR_BG_INSTANCE_IDS[id] or nil
+end
+
+-- What kind of battle this is. The map decides Epic; on a regular map the
+-- queue decides. Solo Blitz and rated BGs use regular maps, and a brawl is
+-- neither. Until this was added the label came from
+-- IsBattlegroundEnlistmentBonus (a "Call to Arms" bonus, not an Epic test) and
+-- IsInBrawl counted as Blitz — so every stored Epic says "BG".
+function ns.BGBracket(id, isBlitz, isRated, isBrawl)
+    if ns.IsEBGInstanceID(id) then return "EPIC" end
+    if isBlitz then return "BLITZ" end
+    if isRated then return "RATED" end
+    if isBrawl then return "BRAWL" end
+    return "REGULAR"
 end
 
 -- "Am I standing in an Epic BG right now?" — read live, for the modules that
@@ -94,7 +145,17 @@ local MID_SNAPSHOT_INTERVAL = 0
 -- "Both sides look full" is NOT the test: a side that is down a player sits at
 -- 39. We require a stable, near-complete board confirmed twice in a row.
 local BASELINE_MIN_AGE_SEC   = 120   -- match must be at least this old
-local BASELINE_MIN_ROWS_SIDE = 38    -- rows visible on EACH side
+local BASELINE_MIN_ROWS_SIDE = 38    -- rows visible on EACH side (Epic, 40-a-side)
+
+-- The same "near-complete board" bar for any map size: 38 of 40 on an Epic,
+-- one short of full on a 10/15-a-side map (a fixed 38 would never be reached
+-- there, and the starting roster is what the regular-BG calibration needs).
+function ns.BaselineMinRows(teamSize)
+    if type(teamSize) ~= "number" or teamSize >= 40 then
+        return BASELINE_MIN_ROWS_SIDE
+    end
+    return teamSize - 1
+end
 local BASELINE_CONFIRM_TICKS = 2     -- consecutive observations that agree
 
 -- =========================================================================
@@ -324,11 +385,11 @@ local function persistActiveMatch()
         battleStart   = battleStartStamp(),
         instanceMapID = ctx.instanceMapID,
         savedAt       = time(),
-        -- Bracket fields too: without them a post-reload match uploads as
-        -- plain "BG" instead of "EPIC". Free to carry, we are writing anyway.
+        -- Bracket fields too: without them a post-reload match could not tell
+        -- Blitz / rated / brawl apart. Free to carry, we are writing anyway.
         isRated       = ctx.isRated,
         isBlitz       = ctx.isBlitz,
-        isEpic        = ctx.isEpic,
+        isBrawl       = ctx.isBrawl,
         matchType     = ctx.matchType,
         -- The frozen odds line (RecordForecast). It is usually taken during the
         -- prep phase, before most reloads, and ctx does not survive one — so
@@ -404,10 +465,11 @@ function Collector:RestoreContext()
     ctx.startedAt     = saved.startedAt
     ctx.instanceMapID = saved.instanceMapID
     ctx.isEBG         = ns.IsEBGInstanceID(saved.instanceMapID)
+    ctx.isTracked     = ns.IsTrackedBGInstanceID(saved.instanceMapID)
     ctx.mapName       = ctx.mapName or GetRealZoneText()
     ctx.isRated       = saved.isRated
     ctx.isBlitz       = saved.isBlitz
-    ctx.isEpic        = saved.isEpic
+    ctx.isBrawl       = saved.isBrawl
     ctx.matchType     = saved.matchType
     ctx.premadeGUIDs  = ctx.premadeGUIDs or {}
     ctx.snapshots     = ctx.snapshots or {}
@@ -450,12 +512,14 @@ function Collector:OnMatchActive()
         startedAt  = time(),
         instanceMapID = instanceMapID,
         isEBG      = ns.IsEBGInstanceID(instanceMapID),
+        -- Epic OR regular: what gets recorded. isEBG keeps its meaning
+        -- (Epic only) and still gates every live feature.
+        isTracked  = ns.IsTrackedBGInstanceID(instanceMapID),
         mapName    = GetRealZoneText(),
         -- Bracket / type (best-effort across Midnight API variants)
         isRated    = (C_PvP.IsRatedBattleground and C_PvP.IsRatedBattleground()) or false,
-        isBlitz    = (C_PvP.IsSoloRBG and C_PvP.IsSoloRBG())
-                      or (C_PvP.IsInBrawl and C_PvP.IsInBrawl()) or false,
-        isEpic     = (C_PvP.IsBattlegroundEnlistmentBonus and C_PvP.IsBattlegroundEnlistmentBonus()) or nil,
+        isBlitz    = (C_PvP.IsSoloRBG and C_PvP.IsSoloRBG()) or false,
+        isBrawl    = (C_PvP.IsInBrawl and C_PvP.IsInBrawl()) or false,
         matchType  = (C_PvP.GetCurrentMatchType and C_PvP.GetCurrentMatchType()) or nil,
         -- Premade detection: lock the party GUIDs we entered with
         premadeGUIDs = {},
@@ -540,7 +604,7 @@ function Collector:OnMatchActive()
         end
     end)
 
-    if not ctx.isEBG then
+    if not ctx.isTracked then
         if instanceMapID == nil then
             -- Uncertainty, not a verdict: GetInstanceInfo SHOULD be valid on
             -- PVP_MATCH_ACTIVE, but if a timing case ever returns nil we retry
@@ -553,17 +617,23 @@ function Collector:OnMatchActive()
                 if myCtx ~= ctx then return end  -- a different match took over
                 local id = select(8, GetInstanceInfo())
                 if ns.IsEBGInstanceID(id) then
-                    ctx.instanceMapID, ctx.isEBG = id, true
+                    ctx.instanceMapID, ctx.isEBG, ctx.isTracked = id, true, true
                     dbg(("ACTIVE retry: instance=%d — EBG, late start"):format(id))
                     if ns.Deserter then ns.Deserter:OnMatchActive() end
                     if ns.PremadeAlert then ns.PremadeAlert:OnMatchActive() end
+                elseif ns.IsRegularBGInstanceID(id) then
+                    -- Recorded only: no live modules on a regular map.
+                    ctx.instanceMapID, ctx.isTracked = id, true
+                    dbg(("ACTIVE retry: instance=%d — regular BG, record only"):format(id))
                 else
                     dbg(("ACTIVE retry: instance=%s — not EBG"):format(tostring(id)))
                 end
             end)
         else
-            dbg(("non-EBG match (instance=%d) — collection off"):format(instanceMapID))
+            dbg(("untracked match (instance=%d) — collection off"):format(instanceMapID))
         end
+    elseif not ctx.isEBG then
+        dbg(("regular BG (instance=%d) — record only"):format(instanceMapID))
     end
 end
 
@@ -631,6 +701,13 @@ function Collector:IsEBGMatch()
     return ctx.isEBG == true
 end
 
+-- True when the CURRENT match is one we record: an Epic, or a regular BG
+-- (record only). Main.lua gates the COMPLETE snapshot and the baseline probe
+-- on this; every live feature stays on IsEBGMatch.
+function Collector:IsTrackedMatch()
+    return ctx.isTracked == true or ctx.isEBG == true
+end
+
 -- Main.lua logs its gate decisions into the same collectorLog ring buffer.
 function Collector:Debug(line)
     dbg(line)
@@ -643,8 +720,11 @@ end
 -- a legitimate Epic.
 function Collector:AdoptInstanceID(id)
     if ns.IsEBGInstanceID(id) and not ctx.isEBG then
-        ctx.instanceMapID, ctx.isEBG = id, true
+        ctx.instanceMapID, ctx.isEBG, ctx.isTracked = id, true, true
         dbg(("adopted instance=%d from COMPLETE handler"):format(id))
+    elseif ns.IsRegularBGInstanceID(id) and not ctx.isTracked then
+        ctx.instanceMapID, ctx.isTracked = id, true
+        dbg(("adopted regular instance=%d from COMPLETE handler"):format(id))
     end
 end
 
@@ -790,7 +870,7 @@ end
 -- polling loop competing with the premade scan for the same (expensive)
 -- SetBattlefieldScoreFaction refresh.
 function Collector:TryCaptureBaseline()
-    if ctx.baseline or not ctx.isEBG then return ctx.baseline ~= nil end
+    if ctx.baseline or not (ctx.isEBG or ctx.isTracked) then return ctx.baseline ~= nil end
     -- Kicked / left / grace-window: the reset can arrive late, so re-check.
     if not (C_PvP and C_PvP.IsBattleground and C_PvP.IsBattleground()) then
         return false
@@ -844,7 +924,8 @@ function Collector:TryCaptureBaseline()
     end
     ctx.baselineBusy = false
 
-    if rows[0] < BASELINE_MIN_ROWS_SIDE or rows[1] < BASELINE_MIN_ROWS_SIDE then
+    local minRows = ns.BaselineMinRows(ns.BGTeamSize(ctx.instanceMapID))
+    if rows[0] < minRows or rows[1] < minRows then
         ctx.baselineStreak = 0
         return false
     end
@@ -1005,20 +1086,22 @@ function Collector:SnapshotMatch(statsSecret)
     -- the old C_Map.GetBestMapForUnit fallback mixed id spaces and got real
     -- Epics quarantined server-side as non_ebg_map.
     local liveID  = select(8, GetInstanceInfo())
-    local mapID   = (ns.IsEBGInstanceID(liveID) and liveID)
+    local mapID   = (ns.IsTrackedBGInstanceID(liveID) and liveID)
                   or ctx.instanceMapID
     local mapName = (mapID and GetRealZoneText(mapID))
                   or ctx.mapName or ""
 
-    -- Hard guard: never write a non-EBG match, whatever path led here.
+    -- Hard guard: never write an untracked match (arena, brawl map, unknown
+    -- id), whatever path led here.
     -- The PVP_MATCH_COMPLETE handler already gates, but /piq snapshot
     -- (cmdSnapshot → ScheduleSnapshotMatch directly) and any future
     -- event-order bug land in this function too — the server quarantine
     -- must stay defense-in-depth, not the primary filter.
-    if not ns.IsEBGInstanceID(mapID) then
-        dbg(("snapshot refused: non-EBG instance %s"):format(tostring(mapID)))
+    if not ns.IsTrackedBGInstanceID(mapID) then
+        dbg(("snapshot refused: untracked instance %s"):format(tostring(mapID)))
         return 0
     end
+    local bracket = ns.BGBracket(mapID, ctx.isBlitz, ctx.isRated, ctx.isBrawl)
 
     -- Team size counters
     local teamSize = { [0] = 0, [1] = 0 }
@@ -1068,10 +1151,7 @@ function Collector:SnapshotMatch(statsSecret)
                 mapID      = mapID,
                 mapName    = mapName,
                 duration   = duration,
-                bracket    = ctx.isBlitz and "BLITZ"
-                          or ctx.isRated and "RATED"
-                          or ctx.isEpic  and "EPIC"
-                          or "BG",
+                bracket    = bracket,
                 matchType  = ctx.matchType,
                 endedAt    = endedAt,
 
@@ -1188,7 +1268,7 @@ function Collector:SnapshotMatch(statsSecret)
     ns.Database:IncrementMatch({
         mapID       = mapID,
         mapName     = mapName,
-        bracket     = ctx.isBlitz and "BLITZ" or ctx.isRated and "RATED" or ctx.isEpic and "EPIC" or "BG",
+        bracket     = bracket,
         duration    = duration,
         -- When WE entered this match (addon ≥ 0.9.33), not when the battle
         -- started. The two differ on a late join: C_PvP.GetActiveMatchDuration

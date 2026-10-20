@@ -1,7 +1,7 @@
 # PremadeIQ
 
 An addon that collects **Epic Battleground** statistics in World of Warcraft
-(Midnight 12.1, `## Interface: 120100`) and lets you contribute to a shared
+(Midnight 12.1.5, `## Interface: 120105`) and lets you contribute to a shared
 community table.
 
 ## What it does

@@ -2,6 +2,21 @@
 
 All notable changes are documented here. Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning — [SemVer](https://semver.org/).
 
+## [0.9.61] — 2026-10-20
+
+### Added
+- **Regular battlegrounds are recorded too.** Regular, rated and Blitz battles
+  (Warsong Gulch, Arathi Basin, Eye of the Storm and the rest) are now saved and
+  uploaded alongside the Epic ones. On the site they are kept apart and count
+  in no statistic yet — groundwork for future features. Premade warnings and
+  the odds line still work in Epic Battlegrounds only.
+
+### Changed
+- Patch 12.1.5 support: the game no longer marks the addon as out of date.
+
+### Fixed
+- The battle type is told apart more reliably: a brawl is no longer taken for Blitz.
+
 ## [0.9.60] — 2026-10-13
 
 ### Fixed
