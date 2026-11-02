@@ -2,6 +2,14 @@
 
 All notable changes are documented here. Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning — [SemVer](https://semver.org/).
 
+## [0.9.62] — 2026-11-02
+
+### Changed
+- **The addon tells you straight away whether premade warnings work.** On
+  login and on entering an Epic Battleground the chat shows one line: "Premade
+  list loaded, N leaders" or, if there is no list yet, what to do: upload one
+  battle with the Uploader and type /reload.
+
 ## [0.9.61] — 2026-10-20
 
 ### Added

@@ -19,8 +19,8 @@ local ADDON, ns = ...
 --     snapshots = { { takenAt, players = [{guid, dmg, heal, kb, deaths, objective, faction}, ...] }, ... },
 --   }, ... },
 --   privacy = { firstSeenAt, welcomeSeen },
---   -- catalogHintAt: unix time of the last "your premade list is empty" line
---   -- printed on entering an Epic BG. Throttles it to once a week (Main.lua).
+--   -- catalogHintAt: no longer read (the empty-list line is printed on every
+--   -- Epic BG entry now); left in old SavedVariables, harmless.
 --   -- uploadHintAt: unix time of the last "your battles are not leaving this
 --   -- machine" line. Separate key from catalogHintAt because the two hints
 --   -- answer different questions and must not throttle each other.

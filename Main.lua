@@ -111,32 +111,32 @@ local function maybeDataFolderHint()
     if ns.Database then ns.Database:SetSetting("dataFolderHintAt", time()) end
 end
 
--- One line on entering an Epic BG, at most once a week. Called from both
--- entry points (match start and context restore after a /reload mid-match),
--- so the timestamp is written next to the print, not by the caller.
-local function maybeCatalogHint()
-    if ns.Database and ns.Database:GetSetting("premadeAlert") == false then return end
+-- The one line about the premade list: at login and on every Epic BG entry.
+-- It used to be silent when the list was there and weekly when it was not, so
+-- a player could not tell "no premade today" from "the addon has no list" —
+-- the line is now unconditional, and says what to do when the list is empty.
+-- A /reload mid-match restores the context without calling this: the login
+-- line just above already said it.
+local function catalogStatusLine(onBGEntry)
+    if onBGEntry and ns.Database and ns.Database:GetSetting("premadeAlert") == false then return end
 
     local nlead = 0
     if ns.PremadeAlert then nlead = ns.PremadeAlert:CatalogInfo() or 0 end
-    if nlead > 0 then return end          -- catalog is there, nothing to say
-
-    local last = tonumber(ns.Database and ns.Database:GetSetting("catalogHintAt")) or 0
-    if time() - last < CATALOG_HINT_EVERY_SEC then return end
-
-    if uploaderSeen() then
-        prnt("|cff888888" .. L["CatalogHintStale"] .. "|r")
-    else
-        prnt("|cff888888" .. (L["CatalogHintNoUploader"]):format(L["UploaderURLBare"]) .. "|r")
+    if nlead > 0 then
+        prnt((L["CatalogReady"]):format(nlead))
+        return
     end
-    if ns.Database then ns.Database:SetSetting("catalogHintAt", time()) end
+    local line = L["CatalogEmpty"]
+    -- Never seen an Uploader on this account: the address is the missing piece.
+    if not uploaderSeen() then line = line .. " — " .. L["UploaderURLBare"] end
+    prnt("|cffffd100" .. line .. "|r")
 end
 
 -- A catalog that stopped being refreshed is the quietest failure of all: the
 -- addon keeps working, says nothing on entering a BG, and "nothing said" reads
 -- as "no premade today" — when in fact we are matching today's scoreboard
--- against a list from weeks ago. maybeCatalogHint cannot see this: it returns
--- early the moment the catalog has leaders in it, which is exactly this state.
+-- against a list from weeks ago. catalogStatusLine only counts leaders, and a
+-- weeks-old catalog still has them, which is exactly this state.
 local CATALOG_STALE_MIN_DAYS   = 14      -- below this, normal Uploader cadence
 local CATALOG_STALE_EVERY_SEC  = 7 * 24 * 60 * 60
 
@@ -160,7 +160,7 @@ end
 -- The Uploader is a separate app that has to be running, and it fails
 -- silently: the addon keeps recording, nothing leaves the machine, and the
 -- player finds out when their catalog access lapses on the seventh day.
--- maybeCatalogHint cannot cover this — it returns early once the catalog is
+-- catalogStatusLine cannot cover this — it only says the catalog is
 -- populated, which is exactly the state these players are in. Two of the
 -- three people uploading in August went quiet this way, and neither the
 -- addon nor the site said a word.
@@ -209,12 +209,7 @@ f:SetScript("OnEvent", function(self, event, arg1, ...)
         ns.Privacy:Init()
         prnt(("v%s loaded. %s: %d"):format(
             VERSION, L["Players in DB"], ns.Database:CountPlayers()))
-        if ns.PremadeAlert then
-            local n, tier = ns.PremadeAlert:CatalogInfo()
-            if n and n > 0 then
-                prnt((L["PremadeCatalogLoaded"]):format(n, tier or "?"))
-            end
-        end
+        catalogStatusLine(false)
         maybeDataFolderHint()
 
     elseif event == "PLAYER_ENTERING_WORLD" then
@@ -241,7 +236,6 @@ f:SetScript("OnEvent", function(self, event, arg1, ...)
                 -- services that gate on that can run for the rest of the match.
                 if ns.Deserter then ns.Deserter:OnMatchActive() end
                 if ns.PremadeAlert then ns.PremadeAlert:OnMatchActive() end
-                maybeCatalogHint()
                 maybeStaleCatalogHint()
                 maybeUploadHint()
             end
@@ -279,7 +273,7 @@ f:SetScript("OnEvent", function(self, event, arg1, ...)
         if ns.Collector:IsEBGMatch() then
             if ns.Deserter then ns.Deserter:OnMatchActive() end
             if ns.PremadeAlert then ns.PremadeAlert:OnMatchActive() end
-            maybeCatalogHint()
+            catalogStatusLine(true)
             maybeStaleCatalogHint()
             maybeUploadHint()
         end
