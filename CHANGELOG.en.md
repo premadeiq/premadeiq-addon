@@ -2,6 +2,14 @@
 
 All notable changes are documented here. Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning — [SemVer](https://semver.org/).
 
+## [0.9.63] — 2026-11-28
+
+### Changed
+- **The odds line is more accurate.** We checked it against the outcomes of
+  almost 1,600 Epic Battlegrounds: it underrated your own team by about 9
+  points, most of all in close battles. That is now corrected, so the
+  percentages are closer to how battles actually end.
+
 ## [0.9.62] — 2026-11-02
 
 ### Changed

@@ -677,6 +677,10 @@ function Collector:RecordForecast(f, side, reason, boardUs, boardThem)
         ageSec      = age and math.floor(age) or nil,
         side        = (side == 0 or side == 1) and side or nil,
         pct         = plainNumber(f.us),
+        -- from 0.9.63: pct carries the viewer-side correction (Forecast.SCALE);
+        -- pctRaw is the symmetric number older addons showed, cal its version
+        pctRaw      = plainNumber(f.usRaw),
+        cal         = ns.Forecast and plainNumber(ns.Forecast.CALIBRATION) or nil,
         rowsUs      = plainNumber(f.ourN),     rowsThem  = plainNumber(f.theirN),
         knownUs     = plainNumber(f.ourKnown), knownThem = plainNumber(f.theirKnown),
         boardUs     = plainNumber(boardUs),    boardThem = plainNumber(boardThem),

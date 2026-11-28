@@ -58,6 +58,31 @@ local DEFAULT_MIN_KNOWN = 8
 -- the deploy lands.
 local STATS_FILE_VERSION = 1
 
+-- Correction for the VIEWER'S side, measured on what players actually saw
+-- (tools/forecast_live_audit.py, 27.11.2026, 1 594 battles, one per battle).
+-- The symmetric model under-rated the team the addon user plays in by ~9
+-- points on average (shown 38%, won 47%; 13-16 points in the 35-65% middle),
+-- for four of the six big uploaders, so it is a property of the data, not of
+-- one player. A second sigmoid over the shown logit fixes it:
+--   p = sigmoid(SCALE * z + OUR_SIDE)
+-- Fitted on battles before 27.10 and checked on the 567 after: accuracy
+-- 74.3 -> 75.3%, Brier 0.1732 -> 0.1651, bias 8 -> 1 point. The values below
+-- are the fit on all battles. A per-uploader offset learned from each user's
+-- own history did no better than this single constant.
+--
+-- This deliberately breaks the old antisymmetry: swapping which side is "ours"
+-- no longer mirrors the number exactly, because being the viewer's side IS the
+-- signal. The raw symmetric number stays available as `usRaw` (and goes into
+-- the match record as `pctRaw`) so audits can compare the two.
+--
+-- A file that brings its own `scale`/`ourSide` overrides these: lets the
+-- server retune without an addon release once the Uploader passes them on.
+local SCALE = 1.17
+local OUR_SIDE = 0.62
+-- Stamped into the match record so an audit can tell calibrated numbers from
+-- the ones addons before 0.9.63 showed. Bump with SCALE/OUR_SIDE.
+Forecast.CALIBRATION = 1
+
 -- Past this age the cache stops describing the battlegrounds being played:
 -- players who took a break drop out of the server's 60-day activity window,
 -- newcomers are missing entirely, and everyone new reads as a "stranger".
@@ -182,12 +207,17 @@ function Forecast.ComputeFrom(stats, roster, mine, myRealm)
 
     local m = stats.model
     local z = (tonumber(m.wr) or 0) * dWr + (tonumber(m.new) or 0) * dNew
-    local p = 1 / (1 + math.exp(-z))
+    local scale = tonumber(m.scale) or SCALE
+    local shift = tonumber(m.ourSide) or OUR_SIDE
+    local p = 1 / (1 + math.exp(-(scale * z + shift)))
+    local pRaw = 1 / (1 + math.exp(-z))
 
     local pct = math.floor(p * 100 + 0.5)
     return {
         us = pct,
         them = 100 - pct,
+        -- The symmetric model before the viewer-side correction (see SCALE).
+        usRaw = math.floor(pRaw * 100 + 0.5),
         accuracy = tonumber(m.accuracy) or 0,
         -- The two inputs, kept so the UI can SHOW its working. A bare
         -- percentage is unarguable and therefore useless: seeing "average
