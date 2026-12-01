@@ -2,6 +2,11 @@
 
 Все заметные изменения документируются здесь. Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версионирование — [SemVer](https://semver.org/lang/ru/).
 
+## [0.9.64] — 2026-12-02
+
+### Changed
+- Совместимость с патчем 12.1.7 (Interface 120107).
+
 ## [0.9.63] — 2026-11-28
 
 ### Changed

@@ -2,6 +2,11 @@
 
 All notable changes are documented here. Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning — [SemVer](https://semver.org/).
 
+## [0.9.64] — 2026-12-02
+
+### Changed
+- Compatibility with patch 12.1.7 (Interface 120107).
+
 ## [0.9.63] — 2026-11-28
 
 ### Changed
