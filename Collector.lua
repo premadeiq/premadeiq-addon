@@ -685,6 +685,13 @@ function Collector:RecordForecast(f, side, reason, boardUs, boardThem)
         knownUs     = plainNumber(f.ourKnown), knownThem = plainNumber(f.theirKnown),
         boardUs     = plainNumber(boardUs),    boardThem = plainNumber(boardThem),
         wrUs        = round1(f.ourWr),         wrThem    = round1(f.theirWr),
+        -- from 0.9.65: which model made pct, what the base one alone would
+        -- have shown on this board, and the honor means behind it — the live
+        -- audit compares the two models battle by battle from these
+        model       = (f.model == "honor" or f.model == "base") and f.model or nil,
+        pctBase     = plainNumber(f.usBase),
+        honorUs     = round1(f.ourHonor),      honorThem = round1(f.theirHonor),
+        hKnownUs    = plainNumber(f.ourHKnown), hKnownThem = plainNumber(f.theirHKnown),
         reason      = (reason == "stable" or reason == "shrink") and reason or nil,
         statsAt     = type(stats) == "table" and plainNumber(stats.generated_at) or nil,
         afterReload = ctx.restored and true or nil,

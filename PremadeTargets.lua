@@ -453,6 +453,10 @@ function Targets:Initialize()
             math.floor(f.ourNew + 0.5), math.floor(f.theirNew + 0.5)), 0.8, 0.8, 0.8)
         GameTooltip:AddLine(L["ForecastTipKnown"]:format(
             f.ourKnown, f.ourN, f.theirKnown, f.theirN), 0.8, 0.8, 0.8)
+        if f.ourHonor and f.theirHonor then
+            GameTooltip:AddLine(L["ForecastTipHonor"]:format(
+                math.floor(f.ourHonor + 0.5), math.floor(f.theirHonor + 0.5)), 0.8, 0.8, 0.8)
+        end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine(L["ForecastTipAcc"]:format(f.accuracy), 0.6, 0.6, 0.6, true)
         GameTooltip:AddLine(L["ForecastTipCopy"], 0.5, 0.75, 1)

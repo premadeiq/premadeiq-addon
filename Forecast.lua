@@ -83,6 +83,19 @@ local OUR_SIDE = 0.62
 -- the ones addons before 0.9.63 showed. Bump with SCALE/OUR_SIDE.
 Forecast.CALIBRATION = 1
 
+-- ── Honor level (0.9.65, docs/plans/2026-12-02-honor-in-forecast.md) ─────
+-- Measured 01-02.12.2026 on 1 636 battles: the mean honor level of the known
+-- players adds 1-4 points of accuracy on top of the winrates. It arrives as a
+-- SEPARATE model and table in the stats file (`model_honor`, `honor`), which
+-- older addons and Uploaders never see, so they keep the base model whose
+-- coefficients were fitted without honor. This addon (>= 0.9.65) uses the honor model only
+-- when the file brings a whole one AND each side has `min_honor` known players
+-- with a level; otherwise it is exactly the 0.9.63 computation.
+--
+-- The viewer is left out of the honor mean: the model was fitted with the
+-- uploaders' own characters out of the rosters, and an uploader's own level
+-- (usually far above the median) would otherwise tilt every forecast they see.
+
 -- Past this age the cache stops describing the battlegrounds being played:
 -- players who took a break drop out of the server's 60-day activity window,
 -- newcomers are missing entirely, and everyone new reads as a "stranger".
@@ -150,6 +163,32 @@ function Forecast.LookupIn(stats, name, myRealm)
     return (type(wr) == "number") and wr or nil
 end
 
+-- The honor model, or nil when the file brings none or half of one. Every
+-- field is required: a zero coefficient is a coin flip, and a missing
+-- scale/ourSide would fall back to SCALE/OUR_SIDE, fitted for the base logit.
+-- Same rule as the server (player_stats.honor_model_usable) and the Uploader.
+function Forecast.UsableHonorModel(s)
+    if type(s) ~= "table" or type(s.honor) ~= "table" then return nil end
+    local m = s.model_honor
+    if type(m) ~= "table" then return nil end
+    for _, k in ipairs({ "wr", "new", "honor", "scale", "ourSide", "min_honor" }) do
+        if type(m[k]) ~= "number" or m[k] ~= m[k] then return nil end
+    end
+    if m.wr == 0 or m.honor == 0 or m.scale <= 0 or m.min_honor < 1 then return nil end
+    return m
+end
+
+function Forecast.LookupHonor(stats, name, myRealm)
+    if not stats or type(stats.honor) ~= "table" or type(name) ~= "string"
+            or name == "" then return nil end
+    local realm, short = splitName(name, myRealm)
+    local bucket = realm and stats.honor[realm]
+    local h = bucket and bucket[short]
+    return (type(h) == "number" and h > 0) and h or nil
+end
+
+local function sigmoid(z) return 1 / (1 + math.exp(-z)) end
+
 -- Pure core: takes the stats table explicitly so a test can hand it a fixture
 -- instead of setting a global. Returns nil whenever there is not enough to say
 -- honestly — a missing file, a half-loaded scoreboard, or too few known
@@ -159,13 +198,17 @@ end
 -- readable row, { name = , faction = }. Rows whose faction went secret carry
 -- no side and are skipped: counting them would move BOTH the winrate and the
 -- stranger share of whichever side we guessed.
-function Forecast.ComputeFrom(stats, roster, mine, myRealm)
+--
+-- `self` (optional) is the viewer's own name, bare: their row still counts for
+-- the winrate (as it always has) but not for the honor mean — see above.
+function Forecast.ComputeFrom(stats, roster, mine, myRealm, self)
     if not stats or type(roster) ~= "table" then return nil end
     if mine ~= 0 and mine ~= 1 then return nil end
 
+    local hm = Forecast.UsableHonorModel(stats)
     local sides = {
-        [0] = { n = 0, known = 0, sum = 0 },
-        [1] = { n = 0, known = 0, sum = 0 },
+        [0] = { n = 0, known = 0, sum = 0, hKnown = 0, hSum = 0 },
+        [1] = { n = 0, known = 0, sum = 0, hKnown = 0, hSum = 0 },
     }
     for _, row in ipairs(roster) do
         local f = row.faction
@@ -176,6 +219,13 @@ function Forecast.ComputeFrom(stats, roster, mine, myRealm)
             if wr then
                 side.known = side.known + 1
                 side.sum = side.sum + wr
+                local realm, short = splitName(row.name, myRealm)
+                local isSelf = self and short == self and realm == myRealm
+                local h = hm and not isSelf and Forecast.LookupHonor(stats, row.name, myRealm)
+                if h then
+                    side.hKnown = side.hKnown + 1
+                    side.hSum = side.hSum + h
+                end
             end
         end
     end
@@ -209,8 +259,21 @@ function Forecast.ComputeFrom(stats, roster, mine, myRealm)
     local z = (tonumber(m.wr) or 0) * dWr + (tonumber(m.new) or 0) * dNew
     local scale = tonumber(m.scale) or SCALE
     local shift = tonumber(m.ourSide) or OUR_SIDE
-    local p = 1 / (1 + math.exp(-(scale * z + shift)))
-    local pRaw = 1 / (1 + math.exp(-z))
+    local pBase = sigmoid(scale * z + shift)
+    local pRaw = sigmoid(z)
+    local p, accuracy, model = pBase, tonumber(m.accuracy) or 0, "base"
+
+    -- Honor on top, when the file has a whole model and both sides enough
+    -- known players with a level. The base number is kept as pctBase so the
+    -- match record can compare the two models on the same board.
+    local ourHonor, theirHonor
+    if hm and us.hKnown >= hm.min_honor and them.hKnown >= hm.min_honor then
+        ourHonor, theirHonor = us.hSum / us.hKnown, them.hSum / them.hKnown
+        local zh = hm.wr * dWr + hm.new * dNew + hm.honor * (ourHonor - theirHonor) / 100
+        p = sigmoid(hm.scale * zh + hm.ourSide)
+        accuracy = tonumber(hm.accuracy) or accuracy
+        model = "honor"
+    end
 
     local pct = math.floor(p * 100 + 0.5)
     return {
@@ -218,7 +281,14 @@ function Forecast.ComputeFrom(stats, roster, mine, myRealm)
         them = 100 - pct,
         -- The symmetric model before the viewer-side correction (see SCALE).
         usRaw = math.floor(pRaw * 100 + 0.5),
-        accuracy = tonumber(m.accuracy) or 0,
+        -- The base model with the correction: what 0.9.63 would have shown.
+        usBase = math.floor(pBase * 100 + 0.5),
+        model = model,
+        ourHonor = ourHonor,
+        theirHonor = theirHonor,
+        ourHKnown = us.hKnown,
+        theirHKnown = them.hKnown,
+        accuracy = accuracy,
         -- The two inputs, kept so the UI can SHOW its working. A bare
         -- percentage is unarguable and therefore useless: seeing "average
         -- winrate 50 vs 52, strangers 26% vs 21%" is what lets a player judge
@@ -271,8 +341,10 @@ function Forecast:Evaluate(roster, mine)
     local realm = GetNormalizedRealmName and GetNormalizedRealmName()
     local side = currentSide()
     if side ~= 0 and side ~= 1 then side = mine end
+    local me = UnitName and UnitName("player")
+    if type(me) ~= "string" or (issecretvalue and issecretvalue(me)) then me = nil end
     return Forecast.ComputeFrom(statsTable(), roster, side,
-                                (realm ~= "" and realm) or nil)
+                                (realm ~= "" and realm) or nil, me)
 end
 
 -- The "Show win chances" switch in the options. Read here rather than passed

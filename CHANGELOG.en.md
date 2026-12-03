@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning — [SemVer](https://semver.org/).
 
+## [0.9.65] — 2026-12-03
+
+### Added
+- **The odds line now uses honor level.** Besides win rates, the addon now
+  compares the average honor level of the known players on both teams — on a
+  check of almost 1,700 epic battles this made the line more accurate. Your
+  own honor level is left out of the average. Needs Uploader 0.9.20 or newer;
+  with an older Uploader the line works as before. The teams' average honor
+  level is shown in the tooltip of the odds line.
+
 ## [0.9.64] — 2026-12-02
 
 ### Changed
