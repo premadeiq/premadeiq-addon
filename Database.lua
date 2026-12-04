@@ -194,6 +194,8 @@ function Database:IncrementMatch(info)
         -- rows and known players per side, the percentage shown. nil when no
         -- number was shown. See Collector:RecordForecast.
         forecast      = info.forecast,
+        -- Presence log (addon >= 0.9.67), see Collector:RecordPresence.
+        presence      = info.presence,
         -- Our own character's GUID (addon >= 0.9.55): which row of this board
         -- is the uploader. Game data only, like every other guid here. nil
         -- from older clients.
@@ -309,6 +311,12 @@ function Database:PruneUploaded(cursor)
                 p.samples = kept
             end
         end
+    end
+    -- The presence log is the bulkiest part of a matchLog entry and is useless
+    -- once uploaded (the server keeps its own copy): drop it, keep the entry.
+    for _, m in ipairs(db.matchLog or {}) do
+        local e = tonumber(m.endedAt)
+        if m.presence and e and e <= cursor then m.presence = nil end
     end
     return removedSamples, removedPlayers
 end

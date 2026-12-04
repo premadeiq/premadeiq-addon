@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning — [SemVer](https://semver.org/).
 
+## [0.9.67] — 2026-12-05
+
+### Added
+- **The addon keeps better track of who was in the battle.** The line-up used
+  to be taken once at the start and once at the end, so a player who came in
+  as a replacement and left before the end left no trace. Now the whole battle
+  notes when each player appeared on the scoreboard and when they dropped off
+  it. This prepares a fuller "Left the battlefield" list on the site; for now
+  the data is only being collected.
+
 ## [0.9.66] — 2026-12-04
 
 ### Changed

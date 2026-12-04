@@ -395,6 +395,9 @@ local function persistActiveMatch()
         -- prep phase, before most reloads, and ctx does not survive one — so
         -- without this every reloaded match would keep only a mid-battle record.
         forecast      = ctx.forecast,
+        -- The presence log (0.9.67) by reference: the same table keeps filling
+        -- after this call, and SavedVariables serialise it as it stands.
+        presence      = ctx.presence,
     }
 end
 
@@ -474,6 +477,8 @@ function Collector:RestoreContext()
     ctx.premadeGUIDs  = ctx.premadeGUIDs or {}
     ctx.snapshots     = ctx.snapshots or {}
     ctx.forecast      = ctx.forecast or saved.forecast
+    ctx.presence      = ctx.presence or saved.presence
+    if ctx.presence then Collector:StartPresenceTicker() end
     -- A forecast frozen from here on was frozen on a battle already running,
     -- not on the board a player sees at the start. RecordForecast says so.
     ctx.restored      = true
@@ -499,6 +504,10 @@ function Collector:OnMatchActive()
     if ctx.stampTicker then
         ctx.stampTicker:Cancel()
         ctx.stampTicker = nil
+    end
+    if ctx.presenceTicker then
+        ctx.presenceTicker:Cancel()
+        ctx.presenceTicker = nil
     end
     -- Instance map id (GetInstanceInfo, 8th return) is the ONLY id space we
     -- use — it's what the server whitelists. The old fallback to
@@ -526,6 +535,12 @@ function Collector:OnMatchActive()
         -- Mid-match snapshots {takenAt, players: [{guid, dmg, heal, kb, deaths, objective, faction}]}
         snapshots  = {},
     }
+    -- Presence log (0.9.67): created here so persistActiveMatch parks it from
+    -- the first call on. See RecordPresence.
+    if ctx.isEBG or ctx.isTracked then
+        ctx.presence = { reads = 0, prepReads = 0, dropped = 0, names = 0, rows = {} }
+        Collector:StartPresenceTicker()
+    end
     -- Park the parts of ctx that a /reload would otherwise destroy. See
     -- RestoreContext below for why this exists and what guards the read back.
     if ctx.isEBG then persistActiveMatch() end
@@ -974,8 +989,134 @@ end
 -- Called from the UPDATE_BATTLEFIELD_SCORE handler (Main.lua). Cheap no-op
 -- once the baseline exists, which is the common case for most of a match.
 function Collector:OnBattlefieldScoreUpdate()
+    -- Before the baseline's early exit: the log runs for the whole match.
+    -- Under pcall: it is measurement, and must never cost the baseline probe.
+    if ctx.presence then pcall(self.RecordPresence, self) end
     if ctx.baseline then return end
     self:TryCaptureBaseline()
+end
+
+-- ── Presence log (addon >= 0.9.67) ────────────────────────────────────────
+-- The baseline is ONE look at the board, taken once it has filled (>= 120 s,
+-- >= 38 rows a side). Diffing it with the final board finds 98% of the people
+-- who were there at that moment and gone at the end (measured 04.12.2026), but
+-- it cannot see anyone who joined after it and left before the end, or left
+-- before it was taken. Names and sides are NeverSecret all match long, so we
+-- keep, per name, when it was first and last on a FULL board — every side as
+-- full as the game says that team is. A board still loading, or filtered to
+-- one side by the scoreboard UI, changes nothing: absence only means something
+-- on a board that was complete. Plan: docs/plans/2026-12-05-presence-log.md.
+-- For the first week the server only stores this; nothing is derived from it.
+local PRESENCE_EVERY_SEC = 5      -- between counted (full) reads
+local PRESENCE_RETRY_SEC = 1      -- after a partial read
+local PRESENCE_TICK_SEC  = 15     -- own data request: the panel pauses in combat
+local PRESENCE_MAX_NAMES = 300
+
+-- A side counts as complete at the size the game itself shows on the team tab
+-- (C_PvP.GetTeamInfo(f).size). A fixed 38 would blind the log exactly when a
+-- losing side sits at 30-37 — when people leave. Falls back to the baseline
+-- bar when the size is not readable, and never accepts a near-empty board.
+local function sideTarget(f, fallback)
+    if C_PvP and C_PvP.GetTeamInfo then
+        local ok, info = pcall(C_PvP.GetTeamInfo, f)
+        local size = ok and type(info) == "table" and info.size or nil
+        if type(size) == "number" and not (issecretvalue and issecretvalue(size))
+                and size == size then
+            return math.max(math.floor(size), math.ceil(fallback / 2))
+        end
+    end
+    return fallback
+end
+
+function Collector:StartPresenceTicker()
+    if ctx.presenceTicker or not (C_Timer and C_Timer.NewTicker) then return end
+    ctx.presenceTicker = C_Timer.NewTicker(PRESENCE_TICK_SEC, function()
+        if not ctx.presence then
+            if ctx.presenceTicker then ctx.presenceTicker:Cancel(); ctx.presenceTicker = nil end
+            return
+        end
+        -- Only the request: no SetBattlefieldScoreFaction, which would fight
+        -- the scoreboard UI and the premade scan for the filter.
+        if RequestBattlefieldScoreData then pcall(RequestBattlefieldScoreData) end
+    end)
+end
+
+function Collector:RecordPresence()
+    local p = ctx.presence
+    if type(p) ~= "table" or not (ctx.isEBG or ctx.isTracked) then return end
+    local now = (GetTime and GetTime()) or 0
+    if now < (p.nextAt or 0) then return end
+    if ctx.baselineBusy then return end
+    if not (C_PvP and C_PvP.IsBattleground and C_PvP.IsBattleground()) then return end
+    if C_PvP.IsMatchComplete and C_PvP.IsMatchComplete() then return end
+    local age = plainNumber(C_PvP.GetActiveMatchDuration and C_PvP.GetActiveMatchDuration())
+    if not age or age ~= age or age < 0 then p.nextAt = now + PRESENCE_RETRY_SEC; return end
+    age = math.floor(age)
+
+    local n = (GetNumBattlefieldScores and GetNumBattlefieldScores()) or 0
+    local rows, seen = { [0] = 0, [1] = 0 }, {}
+    for i = 1, n do
+        local info = C_PvP.GetScoreInfo and C_PvP.GetScoreInfo(i)
+        local f = info and info.faction
+        if f == 0 or f == 1 then
+            local nm = scoreName(info.name)
+            if nm and seen[nm] == nil then
+                seen[nm] = f
+                rows[f] = rows[f] + 1
+            end
+        end
+    end
+    local minRows = ns.BaselineMinRows(ns.BGTeamSize(ctx.instanceMapID))
+    if rows[0] < sideTarget(0, minRows) or rows[1] < sideTarget(1, minRows) then
+        p.nextAt = now + PRESENCE_RETRY_SEC
+        return
+    end
+    p.nextAt = now + PRESENCE_EVERY_SEC
+    p.reads = p.reads + 1
+    -- Before the gates the match clock reads 0: such reads are counted apart.
+    if age == 0 then p.prepReads = p.prepReads + 1 end
+    p.firstFull = p.firstFull or age
+    p.lastFull = age
+    p.minH = math.min(p.minH or rows[0], rows[0])
+    p.minA = math.min(p.minA or rows[1], rows[1])
+    local over = 0
+    for nm, f in pairs(seen) do
+        local r = p.rows[nm]
+        if not r then
+            if p.names >= PRESENCE_MAX_NAMES then
+                over = over + 1
+            else
+                r = { f = f, a = age, z = age, c = 0 }
+                p.rows[nm] = r
+                p.names = p.names + 1
+            end
+        end
+        if r then
+            r.z = age
+            r.c = r.c + 1
+            if age == 0 then r.p = true end
+            if r.f ~= f then r.x = true end
+        end
+    end
+    if over > p.dropped then p.dropped = over end
+end
+
+-- The log as it ships: one compact string per name keeps SavedVariables small
+-- (matchLog holds 200 battles). "Name-Realm|f|a|z|c|flags", flags from
+-- s = on the final board, p = seen before the gates, x = side changed.
+function Collector.EncodePresence(p)
+    if type(p) ~= "table" or (p.reads or 0) == 0 then return nil end
+    local list = {}
+    for nm, r in pairs(p.rows or {}) do
+        local flags = (r.s and "s" or "") .. (r.p and "p" or "") .. (r.x and "x" or "")
+        list[#list + 1] = ("%s|%d|%d|%d|%d|%s"):format(nm, r.f, r.a, r.z, r.c, flags)
+    end
+    table.sort(list)
+    return {
+        reads = p.reads, prepReads = p.prepReads, firstFull = p.firstFull,
+        lastFull = p.lastFull, minH = p.minH, minA = p.minA,
+        dropped = p.dropped, rows = list,
+    }
 end
 
 -- ── Scoreboard readiness ─────────────────────────────────────────────────
@@ -1135,6 +1276,10 @@ function Collector:SnapshotMatch(statsSecret)
             local brow = ctx.baselineByName[seenName]
             if brow then brow.s = true end
         end
+        -- Same mark on the presence log, by name, before any row can be skipped.
+        local prow = seenName and ctx.presence and ctx.presence.rows
+                     and ctx.presence.rows[seenName]
+        if prow then prow.s = true end
         local rowGuid = info and safeGuid(info.guid)
         if info and not rowGuid then
             rowsSkipped = rowsSkipped + 1
@@ -1326,6 +1471,9 @@ function Collector:SnapshotMatch(statsSecret)
         -- nil when no number was ever shown: setting off, too few known
         -- players, not an Epic, or a /reload before the gates opened.
         forecast      = ctx.forecast,
+        -- Presence log (addon >= 0.9.67): first/last full-board sighting per
+        -- name, compact strings. nil when no full board was ever read.
+        presence      = Collector.EncodePresence(ctx.presence),
         -- Who recorded this (addon >= 0.9.55): our own character. The server
         -- otherwise has to guess it from how often a character turns up on
         -- the uploader's boards, and a duo partner turns up just as often.
@@ -1373,6 +1521,10 @@ function Collector:Reset()
     if ctx.stampTicker then
         ctx.stampTicker:Cancel()
         ctx.stampTicker = nil
+    end
+    if ctx.presenceTicker then
+        ctx.presenceTicker:Cancel()
+        ctx.presenceTicker = nil
     end
     ctx = {}
 end
