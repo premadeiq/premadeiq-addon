@@ -1263,6 +1263,8 @@ function Targets:RefreshFromScoreboard(force, requestData)
                     name = name,
                     faction = not secret(faction) and faction or nil,
                     classToken = not secret(classToken) and classToken or nil,
+                    -- Readable mid-match since 12.1.7; the odds line uses it.
+                    honor = ns.Forecast and ns.Forecast.HonorOf(info.honorLevel) or nil,
                 }
             end
         end

@@ -95,6 +95,35 @@ Forecast.CALIBRATION = 1
 -- The viewer is left out of the honor mean: the model was fitted with the
 -- uploaders' own characters out of the rosters, and an uploader's own level
 -- (usually far above the median) would otherwise tilt every forecast they see.
+--
+-- 0.9.66 (docs/plans/2026-12-04-honor-from-scoreboard-in-odds.md): since patch
+-- 12.1.7 (02.12.2026) `PVPScoreInfo.honorLevel` reads mid-match for every row,
+-- both sides, and matches the Battle.net level (2 482 rows: 1.6 levels apart on
+-- average, the board a little fresher). So the level now comes from the board
+-- first, the file second. When the file has no honor model (an Uploader older
+-- than 0.9.20), a built-in copy of the server's MODEL_HONOR is used — but only
+-- when the board itself gave `min_honor` levels on each side. The file model
+-- always wins over the built-in one, so a recalibration still needs no release.
+
+-- Same cap and garbage bound the server applies to the file (player_stats
+-- HONOR_CAP / MAX_HONOR); the cap is part of the fit. One line each:
+-- tests/test_stats_version_contract.py reads them.
+local HONOR_CAP = 2000
+local MAX_HONOR = 100000
+-- Copy of player_stats.MODEL_HONOR (fit of 2026-12-03). Kept in step by
+-- tests/test_stats_version_contract.py. Do NOT raise `accuracy` here before the
+-- live audit has measured battles that ran on board honor (plan 2026-12-04).
+local BUILTIN_HONOR = { wr = 0.255054, new = -0.053704, honor = 0.228133, scale = 1.0, ourSide = 0.515695, accuracy = 73, min_honor = 8 }
+
+-- A level from the board or nil. Order matters: a secret value may not even be
+-- compared, so type and secrecy are checked before any arithmetic.
+function Forecast.HonorOf(v)
+    if type(v) ~= "number" then return nil end
+    if issecretvalue and issecretvalue(v) then return nil end
+    if v ~= v or v < 1 or v > MAX_HONOR then return nil end
+    v = math.floor(v)
+    return (v > HONOR_CAP) and HONOR_CAP or v
+end
 
 -- Past this age the cache stops describing the battlegrounds being played:
 -- players who took a break drop out of the server's 60-day activity window,
@@ -168,7 +197,7 @@ end
 -- scale/ourSide would fall back to SCALE/OUR_SIDE, fitted for the base logit.
 -- Same rule as the server (player_stats.honor_model_usable) and the Uploader.
 function Forecast.UsableHonorModel(s)
-    if type(s) ~= "table" or type(s.honor) ~= "table" then return nil end
+    if type(s) ~= "table" then return nil end
     local m = s.model_honor
     if type(m) ~= "table" then return nil end
     for _, k in ipairs({ "wr", "new", "honor", "scale", "ourSide", "min_honor" }) do
@@ -189,6 +218,25 @@ end
 
 local function sigmoid(z) return 1 / (1 + math.exp(-z)) end
 
+-- name -> level for every readable row of the live board. Keyed by the RAW
+-- `info.name` (bare for the viewer's realm, "Name-Realm" otherwise) — the same
+-- spelling roster rows carry; do not normalise it. Only for callers whose rows
+-- do not carry `honor` themselves (PremadeAlert). nil when nothing is readable.
+function Forecast.ReadBoardHonor()
+    if not (C_PvP and C_PvP.GetScoreInfo and GetNumBattlefieldScores) then return nil end
+    local map, any = {}, false
+    for i = 1, (GetNumBattlefieldScores() or 0) do
+        local info = C_PvP.GetScoreInfo(i)
+        local name = info and info.name
+        if type(name) == "string" and name ~= ""
+                and not (issecretvalue and issecretvalue(name)) then
+            local h = Forecast.HonorOf(info.honorLevel)
+            if h then map[name] = h; any = true end
+        end
+    end
+    return any and map or nil
+end
+
 -- Pure core: takes the stats table explicitly so a test can hand it a fixture
 -- instead of setting a global. Returns nil whenever there is not enough to say
 -- honestly — a missing file, a half-loaded scoreboard, or too few known
@@ -201,14 +249,18 @@ local function sigmoid(z) return 1 / (1 + math.exp(-z)) end
 --
 -- `self` (optional) is the viewer's own name, bare: their row still counts for
 -- the winrate (as it always has) but not for the honor mean — see above.
-function Forecast.ComputeFrom(stats, roster, mine, myRealm, self)
+--
+-- The level comes from the row (`row.honor`, put there by the scan that read
+-- the board), else from `boardHonor[row.name]`, else from the file.
+function Forecast.ComputeFrom(stats, roster, mine, myRealm, self, boardHonor)
     if not stats or type(roster) ~= "table" then return nil end
     if mine ~= 0 and mine ~= 1 then return nil end
+    if type(boardHonor) ~= "table" then boardHonor = nil end
 
-    local hm = Forecast.UsableHonorModel(stats)
+    local fileModel = Forecast.UsableHonorModel(stats)
     local sides = {
-        [0] = { n = 0, known = 0, sum = 0, hKnown = 0, hSum = 0 },
-        [1] = { n = 0, known = 0, sum = 0, hKnown = 0, hSum = 0 },
+        [0] = { n = 0, known = 0, sum = 0, hKnown = 0, hSum = 0, hBoard = 0 },
+        [1] = { n = 0, known = 0, sum = 0, hKnown = 0, hSum = 0, hBoard = 0 },
     }
     for _, row in ipairs(roster) do
         local f = row.faction
@@ -221,10 +273,16 @@ function Forecast.ComputeFrom(stats, roster, mine, myRealm, self)
                 side.sum = side.sum + wr
                 local realm, short = splitName(row.name, myRealm)
                 local isSelf = self and short == self and realm == myRealm
-                local h = hm and not isSelf and Forecast.LookupHonor(stats, row.name, myRealm)
-                if h then
-                    side.hKnown = side.hKnown + 1
-                    side.hSum = side.hSum + h
+                if not isSelf then
+                    local h = Forecast.HonorOf(row.honor)
+                              or (boardHonor and boardHonor[row.name])
+                    local fromBoard = h ~= nil
+                    h = h or Forecast.LookupHonor(stats, row.name, myRealm)
+                    if h then
+                        side.hKnown = side.hKnown + 1
+                        side.hSum = side.hSum + h
+                        if fromBoard then side.hBoard = side.hBoard + 1 end
+                    end
                 end
             end
         end
@@ -266,6 +324,13 @@ function Forecast.ComputeFrom(stats, roster, mine, myRealm, self)
     -- Honor on top, when the file has a whole model and both sides enough
     -- known players with a level. The base number is kept as pctBase so the
     -- match record can compare the two models on the same board.
+    -- The file's model when it has one; the built-in copy only when the board
+    -- itself carried the honor (an older Uploader's file has neither).
+    local hm, modelSrc = fileModel, fileModel and "file" or nil
+    if not hm and us.hBoard >= BUILTIN_HONOR.min_honor
+            and them.hBoard >= BUILTIN_HONOR.min_honor then
+        hm, modelSrc = BUILTIN_HONOR, "builtin"
+    end
     local ourHonor, theirHonor
     if hm and us.hKnown >= hm.min_honor and them.hKnown >= hm.min_honor then
         ourHonor, theirHonor = us.hSum / us.hKnown, them.hSum / them.hKnown
@@ -288,6 +353,11 @@ function Forecast.ComputeFrom(stats, roster, mine, myRealm, self)
         theirHonor = theirHonor,
         ourHKnown = us.hKnown,
         theirHKnown = them.hKnown,
+        -- How many of those levels came off the live board, and whose model
+        -- ran ("file" | "builtin"; nil when the base model did).
+        ourHBoard = us.hBoard,
+        theirHBoard = them.hBoard,
+        modelSrc = (model == "honor") and modelSrc or nil,
         accuracy = accuracy,
         -- The two inputs, kept so the UI can SHOW its working. A bare
         -- percentage is unarguable and therefore useless: seeing "average
@@ -343,8 +413,20 @@ function Forecast:Evaluate(roster, mine)
     if side ~= 0 and side ~= 1 then side = mine end
     local me = UnitName and UnitName("player")
     if type(me) ~= "string" or (issecretvalue and issecretvalue(me)) then me = nil end
+    -- Rows from a scan that read the board carry `honor`; for the others
+    -- (PremadeAlert) read it here. Under pcall: an error must cost the honor,
+    -- never the scan that called us (PremadeTargets would stay `_scanning`).
+    local boardHonor
+    local carries = false
+    for _, row in ipairs(type(roster) == "table" and roster or {}) do
+        if row.honor ~= nil then carries = true; break end
+    end
+    if not carries then
+        local ok, map = pcall(Forecast.ReadBoardHonor)
+        boardHonor = ok and map or nil
+    end
     return Forecast.ComputeFrom(statsTable(), roster, side,
-                                (realm ~= "" and realm) or nil, me)
+                                (realm ~= "" and realm) or nil, me, boardHonor)
 end
 
 -- The "Show win chances" switch in the options. Read here rather than passed
@@ -394,6 +476,7 @@ function Forecast:ScanBoard()
                 name = name,
                 faction = (not (issecretvalue and issecretvalue(info.faction)))
                           and info.faction or nil,
+                honor = Forecast.HonorOf(info.honorLevel),
             }
         end
     end

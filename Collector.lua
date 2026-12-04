@@ -692,6 +692,10 @@ function Collector:RecordForecast(f, side, reason, boardUs, boardThem)
         pctBase     = plainNumber(f.usBase),
         honorUs     = round1(f.ourHonor),      honorThem = round1(f.theirHonor),
         hKnownUs    = plainNumber(f.ourHKnown), hKnownThem = plainNumber(f.theirHKnown),
+        -- from 0.9.66: levels read off the live board, and whose honor model
+        -- ran ("file" | "builtin")
+        hBoardUs    = plainNumber(f.ourHBoard), hBoardThem = plainNumber(f.theirHBoard),
+        modelSrc    = (f.modelSrc == "file" or f.modelSrc == "builtin") and f.modelSrc or nil,
         reason      = (reason == "stable" or reason == "shrink") and reason or nil,
         statsAt     = type(stats) == "table" and plainNumber(stats.generated_at) or nil,
         afterReload = ctx.restored and true or nil,

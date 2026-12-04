@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning — [SemVer](https://semver.org/).
 
+## [0.9.66] — 2026-12-04
+
+### Changed
+- **Honor level for the odds now comes straight from the scoreboard.** Since
+  patch 12.1.7 the game shows honor in the scoreboard during the battle, and
+  the addon reads it there — it is fresher and does not depend on the Uploader
+  version. Honor now counts in the odds for everyone, even with an older
+  Uploader or the Microsoft Store version. If the game hides the field again,
+  the addon falls back to the Uploader's data by itself.
+
 ## [0.9.65] — 2026-12-03
 
 ### Added
