@@ -50,6 +50,7 @@ KP_NAME = "KnownPremades.lua"
 US_NAME = "UploadState.lua"
 GM_NAME = "GuildMap.lua"
 PS_NAME = "PlayerStats.lua"
+WS_NAME = "WatchSync.lua"
 
 
 def kp_violation(text: str) -> str | None:
@@ -88,6 +89,16 @@ def gm_violation(text: str) -> str | None:
         return "live guild map (generated_at != 0)"
     if re.search(r"\]\s*=\s*(\{\s*name|\d)", text):
         return "live guild map (entries present)"
+    return None
+
+
+def ws_violation(text: str) -> str | None:
+    """WatchSync.lua must ship as the stub: the live file is a player's own
+    lists with notes — the owner's, in the repo working tree."""
+    if re.search(r"generated_at\s*=\s*(?!0\b)\d+", text):
+        return "live personal lists (generated_at != 0)"
+    if re.search(r"entries\s*=|epoch\s*=|\[\s*\"", text):
+        return "live personal lists (content present)"
     return None
 
 
@@ -200,6 +211,10 @@ def scan_tree(root: Path) -> list[str]:
             why = ps_violation(p.read_text(encoding="utf-8", errors="replace"))
             if why:
                 problems.append(f"{rel}: {why}")
+        elif p.name == WS_NAME:
+            why = ws_violation(p.read_text(encoding="utf-8", errors="replace"))
+            if why:
+                problems.append(f"{rel}: {why}")
         elif _is_text(p.name) and not _skip_content(rel):
             why = content_violation(p.read_text(encoding="utf-8", errors="replace"))
             if why:
@@ -229,6 +244,10 @@ def scan_zip(z: Path) -> list[str]:
                     problems.append(f"{z.name}!{name}: {why}")
             elif base == PS_NAME:
                 why = ps_violation(zf.read(name).decode("utf-8", errors="replace"))
+                if why:
+                    problems.append(f"{z.name}!{name}: {why}")
+            elif base == WS_NAME:
+                why = ws_violation(zf.read(name).decode("utf-8", errors="replace"))
                 if why:
                     problems.append(f"{z.name}!{name}: {why}")
             elif _is_text(base) and not _skip_content(name):

@@ -2,6 +2,28 @@
 
 All notable changes are documented here. Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning — [SemVer](https://semver.org/).
 
+## [0.9.68] — 2026-12-11
+
+### Added
+- **My lists.** The personal list of players became a set of named lists:
+  make your own ("Friends", "Strong healers", anything), pick a colour and add
+  a note to a player. Each player is on one list.
+- **A separate window in battle.** Players from your lists who are in the
+  battle show in their own window, grouped by list. It moves and collapses
+  like the participants panel. Click to target, right-click to focus,
+  Shift+click to edit the note.
+- **List manager** — `/piq lists`, the "+" button in the window, or
+  "My lists..." in the settings.
+- **Keep in my account** (optional, off by default). With Uploader 0.9.21 the
+  lists and notes live in your account: the same on every computer, editable
+  on the site's My lists page, and with full access the alts of listed players
+  show in battle too. Only you can see them.
+
+### Changed
+- Players who are only on your lists no longer take room in the premade
+  participants panel — they are in the lists window. Watched guilds stay in
+  the panel.
+
 ## [0.9.67] — 2026-12-05
 
 ### Added

@@ -73,6 +73,94 @@ function Core.NormalizeWatchInput(raw, realm)
     return name .. "-" .. rlm, nil
 end
 
+-- ── Personal lists (PremadeIQ_Watch version 2) ───────────────────────────
+-- docs/plans/plan-2026-12-11-watchlist-sync.md. Named lists of players, each
+-- player on ONE list, with a note. Every field two devices can edit on their
+-- own (the note, the list, being on it at all) carries the server-clock second
+-- it was written (noteAt / listAt / presentAt): the account copy merges them
+-- field by field, the newer write winning. With "Keep in my account" on, a
+-- removal is a tombstone (`deleted = true`) until the account confirms it —
+-- otherwise the next sync would hand the player straight back.
+--
+--   players[key] = { name, note, noteAt, list, listAt, presentAt, deleted }
+--   lists[id]    = { name, color, order, metaAt, presentAt, deleted }
+--
+-- "default" always exists and cannot be removed; its name is the translated
+-- "General" unless the player renamed it.
+Core.WATCH_VERSION = 2
+Core.DEFAULT_LIST = "default"
+Core.LIST_MAX = 12
+Core.NOTE_MAX = 200        -- bytes; cut on a UTF-8 boundary
+Core.LIST_NAME_MAX = 40
+Core.LIST_COLORS = { "e05252", "e0a030", "d8d040", "5cc05c", "40b0c8", "5080e0", "a070e0", "c0c0c0" }
+
+function Core.Now()
+    if GetServerTime then
+        local ok, t = pcall(GetServerTime)
+        if ok and type(t) == "number" then return t end
+    end
+    if time then return time() end
+    return os and os.time and os.time() or 0
+end
+
+-- Longest prefix of `s` of at most `n` bytes that does not split a character.
+function Core.Utf8Cut(s, n)
+    if #s <= n then return s end
+    local i = n
+    while i > 0 do
+        local b = s:byte(i + 1)
+        if not b or b < 0x80 or b >= 0xC0 then break end
+        i = i - 1
+    end
+    return s:sub(1, i)
+end
+
+-- One line of plain text: no control characters, no `|` (a WoW escape would
+-- recolour or hyperlink the tooltip — the server drops it the same way).
+function Core.CleanText(s, n)
+    if type(s) ~= "string" then return "" end
+    s = s:gsub("[%c|]", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    return Core.Utf8Cut(s, n)
+end
+
+local function live(rec)
+    return type(rec) == "table" and not rec.deleted
+end
+Core.WatchLive = live
+
+local function num(v) return tonumber(v) or 0 end
+
+-- Bring any shape of the table to version 2 in place. v1 entries land on the
+-- default list; their presence is stamped `now`, so turning "Keep in my
+-- account" on uploads them instead of letting an older account copy win.
+function Core.WatchEnsure(watch, now)
+    if type(watch) ~= "table" then watch = {} end
+    now = now or Core.Now()
+    if type(watch.players) ~= "table" then watch.players = {} end
+    if type(watch.guilds) ~= "table" then watch.guilds = {} end
+    if type(watch.lists) ~= "table" then watch.lists = {} end
+    local d = watch.lists[Core.DEFAULT_LIST]
+    if type(d) ~= "table" then
+        d = { order = 0, metaAt = 0, presentAt = 0 }
+        watch.lists[Core.DEFAULT_LIST] = d
+    end
+    d.deleted = nil
+    local upgrade = (tonumber(watch.version) or 1) < Core.WATCH_VERSION
+    for key, rec in pairs(watch.players) do
+        if type(rec) ~= "table" then
+            rec = { name = key }
+            watch.players[key] = rec
+        end
+        if type(rec.name) ~= "string" then rec.name = key end
+        if type(rec.note) ~= "string" then rec.note = "" end
+        if type(rec.list) ~= "string" then rec.list = Core.DEFAULT_LIST end
+        rec.noteAt, rec.listAt = num(rec.noteAt), num(rec.listAt)
+        if upgrade or rec.presentAt == nil then rec.presentAt = now end
+    end
+    watch.version = Core.WATCH_VERSION
+    return watch
+end
+
 -- ``{ [key] = true }`` for the roster filter. Defensive about the shape: the
 -- SavedVariable may be absent (first run) or hand-edited.
 function Core.WatchIndex(watch, realm)
@@ -80,55 +168,376 @@ function Core.WatchIndex(watch, realm)
     local players = type(watch) == "table" and watch.players or nil
     if type(players) ~= "table" then return index end
     for key, rec in pairs(players) do
-        local name = (type(rec) == "table" and rec.name) or key
-        local k = Core.NormalizeName(name, realm)
-        if k then index[k] = true end
+        if rec == true or live(rec) then
+            local name = (type(rec) == "table" and rec.name) or key
+            local k = Core.NormalizeName(name, realm)
+            if k then index[k] = true end
+        end
     end
     return index
 end
 
--- Mutation lives here, not in the options UI, so it is testable: the Lua test
--- harness loads this file alone, with no WoW API at all.
+local function liveCount(players)
+    local n = 0
+    for _, rec in pairs(players) do
+        if live(rec) then n = n + 1 end
+    end
+    return n
+end
+
+-- A live list id, or the default one: an entry pointing at a removed or
+-- unknown list is SHOWN on the default list, never rewritten for it.
+function Core.ResolveList(watch, id)
+    local lists = type(watch) == "table" and watch.lists or nil
+    if type(id) == "string" and type(lists) == "table" and live(lists[id]) then return id end
+    return Core.DEFAULT_LIST
+end
+
+-- Mutation lives here, not in the UI, so it is testable: the Lua test harness
+-- loads this file alone, with no WoW API at all.
 -- Returns (true, key) or (false, reason) where reason is
 -- "empty" | "malformed" | "duplicate" | "full".
-function Core.AddWatch(watch, raw, realm)
+function Core.AddWatch(watch, raw, realm, listId, note, now)
     if type(watch) ~= "table" then return false, "empty" end
     watch.players = type(watch.players) == "table" and watch.players or {}
     local key, reason = Core.NormalizeWatchInput(raw, realm)
     if not key then return false, reason end
-    if watch.players[key] then return false, "duplicate" end
-    local n = 0
-    for _ in pairs(watch.players) do n = n + 1 end
-    if n >= Core.WATCH_MAX then return false, "full" end
-    watch.players[key] = { name = key }
+    now = now or Core.Now()
+    local rec = watch.players[key]
+    if live(rec) then return false, "duplicate" end
+    if liveCount(watch.players) >= Core.WATCH_MAX then return false, "full" end
+    local list = Core.ResolveList(watch, listId)
+    watch.players[key] = {
+        name = key, note = Core.CleanText(note, Core.NOTE_MAX), noteAt = now,
+        list = list, listAt = now, presentAt = now,
+    }
     return true, key
 end
 
-function Core.RemoveWatch(watch, key)
+-- change = { note = "…" } and/or { list = "id" }.
+function Core.EditWatch(watch, key, change, now)
+    local rec = type(watch) == "table" and type(watch.players) == "table" and watch.players[key]
+    if not live(rec) or type(change) ~= "table" then return false end
+    now = now or Core.Now()
+    if change.note ~= nil then
+        rec.note, rec.noteAt = Core.CleanText(change.note, Core.NOTE_MAX), now
+    end
+    if change.list ~= nil then
+        rec.list, rec.listAt = Core.ResolveList(watch, change.list), now
+    end
+    return true
+end
+
+function Core.RemoveWatch(watch, key, now)
     local players = type(watch) == "table" and watch.players or nil
-    if type(players) ~= "table" or key == nil or players[key] == nil then
+    if type(players) ~= "table" or key == nil or not live(players[key]) then
         return false
     end
-    players[key] = nil
+    if watch.sync == true then
+        -- Kept as a removal until the account has it too; the note goes now.
+        local rec = players[key]
+        rec.deleted, rec.presentAt, rec.note = true, now or Core.Now(), ""
+    else
+        players[key] = nil
+    end
     return true
 end
 
 function Core.WatchCount(watch)
     local players = type(watch) == "table" and watch.players or nil
     if type(players) ~= "table" then return 0 end
-    local n = 0
-    for _ in pairs(players) do n = n + 1 end
-    return n
+    return liveCount(players)
 end
 
--- Sorted keys, so the options list does not reshuffle between openings.
-function Core.WatchList(watch)
+-- Sorted keys, so the lists do not reshuffle between openings.
+function Core.WatchList(watch, listId)
     local players = type(watch) == "table" and watch.players or nil
     local out = {}
     if type(players) ~= "table" then return out end
-    for key in pairs(players) do out[#out + 1] = key end
+    for key, rec in pairs(players) do
+        if live(rec) and (listId == nil or Core.ResolveList(watch, rec.list) == listId) then
+            out[#out + 1] = key
+        end
+    end
     table.sort(out)
     return out
+end
+
+-- ── Lists ──
+local function asciiFold(s) return (s or ""):lower() end
+
+-- Live lists in display order: { {id, name, color, order}, ... }, default first.
+function Core.ListsInOrder(watch)
+    local out = {}
+    local lists = type(watch) == "table" and watch.lists or nil
+    if type(lists) ~= "table" then
+        return { { id = Core.DEFAULT_LIST, order = 0 } }
+    end
+    local hasDefault = false
+    for id, l in pairs(lists) do
+        if type(id) == "string" and live(l) then
+            if id == Core.DEFAULT_LIST then hasDefault = true end
+            out[#out + 1] = { id = id, name = l.name, color = l.color,
+                              order = (id == Core.DEFAULT_LIST) and -1 or num(l.order) }
+        end
+    end
+    if not hasDefault then out[#out + 1] = { id = Core.DEFAULT_LIST, order = -1 } end
+    table.sort(out, function(a, b)
+        if a.order ~= b.order then return a.order < b.order end
+        return a.id < b.id
+    end)
+    return out
+end
+
+function Core.ListColor(watch, id)
+    local lists = type(watch) == "table" and watch.lists or nil
+    local l = type(lists) == "table" and lists[Core.ResolveList(watch, id)] or nil
+    local c = type(l) == "table" and l.color
+    if type(c) == "string" and c:match("^%x%x%x%x%x%x$") then return c end
+    if Core.ResolveList(watch, id) == Core.DEFAULT_LIST then return "c0c0c0" end
+    return Core.LIST_COLORS[(num(l and l.order) % #Core.LIST_COLORS) + 1]
+end
+
+-- Returns (true, id) or (false, "empty" | "duplicate" | "full").
+function Core.AddList(watch, name, now, suffix)
+    if type(watch) ~= "table" then return false, "empty" end
+    Core.WatchEnsure(watch, now)
+    name = Core.CleanText(name, Core.LIST_NAME_MAX)
+    if name == "" then return false, "empty" end
+    local liveN, maxOrder = 0, 0
+    for _, l in pairs(watch.lists) do
+        if live(l) then
+            liveN = liveN + 1
+            if asciiFold(l.name) == asciiFold(name) then return false, "duplicate" end
+            if num(l.order) > maxOrder then maxOrder = num(l.order) end
+        end
+    end
+    if liveN >= Core.LIST_MAX then return false, "full" end
+    now = now or Core.Now()
+    local id = ("c%d%s"):format(now, suffix or "")
+    local n = 0
+    while watch.lists[id] do n = n + 1; id = ("c%d%s%d"):format(now, suffix or "", n) end
+    local order = maxOrder + 1
+    watch.lists[id] = {
+        name = name, color = Core.LIST_COLORS[(order - 1) % #Core.LIST_COLORS + 1],
+        order = order, metaAt = now, presentAt = now,
+    }
+    return true, id
+end
+
+function Core.RenameList(watch, id, name, now)
+    local l = type(watch) == "table" and type(watch.lists) == "table" and watch.lists[id]
+    name = Core.CleanText(name, Core.LIST_NAME_MAX)
+    if not live(l) or name == "" then return false end
+    for other, o in pairs(watch.lists) do
+        if other ~= id and live(o) and asciiFold(o.name) == asciiFold(name) then
+            return false, "duplicate"
+        end
+    end
+    l.name, l.metaAt = name, now or Core.Now()
+    return true
+end
+
+function Core.SetListColor(watch, id, color, now)
+    local l = type(watch) == "table" and type(watch.lists) == "table" and watch.lists[id]
+    if not live(l) or type(color) ~= "string" or not color:match("^%x%x%x%x%x%x$") then
+        return false
+    end
+    l.color, l.metaAt = color, now or Core.Now()
+    return true
+end
+
+-- Its players move to the default list (never silently dropped); the default
+-- list itself cannot go. A removed list is final: its id is never reused.
+function Core.RemoveList(watch, id, now)
+    local l = type(watch) == "table" and type(watch.lists) == "table" and watch.lists[id]
+    if id == Core.DEFAULT_LIST or not live(l) then return false end
+    now = now or Core.Now()
+    for _, rec in pairs(watch.players or {}) do
+        if live(rec) and rec.list == id then rec.list, rec.listAt = Core.DEFAULT_LIST, now end
+    end
+    if watch.sync == true then
+        l.deleted, l.presentAt = true, now
+    else
+        watch.lists[id] = nil
+    end
+    return true
+end
+
+-- ── Merge with the account copy (WatchSync.lua) ──
+-- `ws` is what the Uploader wrote: { generated_at, server_time, account,
+-- epoch, lists = {[id]=…}, entries = {[name]=…}, list_aliases, rejected,
+-- alts }. Field by field, the newer write wins and a tie goes to the account.
+--
+-- Missing from the answer never means removed: only an explicit removal
+-- (present = false) removes. And only while the answer comes from the SAME
+-- account copy as last time (account + epoch): a different account, or a copy
+-- the site deleted and started over, is merged as a union — nothing removed
+-- on its say-so — and the next upload fills it.
+--
+-- Returns true when merged, or false, reason ("off" | "none").
+function Core.MergeWatchFromServer(watch, ws)
+    if type(watch) ~= "table" or watch.sync ~= true then return false, "off" end
+    if type(ws) ~= "table" or num(ws.generated_at) == 0
+            or type(ws.epoch) ~= "string" or type(ws.account) ~= "string" then
+        return false, "none"
+    end
+    Core.WatchEnsure(watch)
+    local same = watch.syncAccount == ws.account and watch.syncEpoch == ws.epoch
+
+    for id, s in pairs(type(ws.lists) == "table" and ws.lists or {}) do
+        if type(id) == "string" and type(s) == "table" then
+            local l = watch.lists[id]
+            if s.present == false then
+                if same and id ~= Core.DEFAULT_LIST and live(l) then
+                    l.deleted, l.presentAt = true, num(s.presentAt)
+                elseif same and l and l.deleted then
+                    watch.lists[id] = nil          -- removal confirmed
+                end
+            elseif l == nil then
+                watch.lists[id] = { name = s.name, color = s.color, order = num(s.order),
+                                    metaAt = num(s.metaAt), presentAt = num(s.presentAt) }
+            elseif live(l) and num(s.metaAt) >= num(l.metaAt) then
+                l.name, l.color, l.order, l.metaAt = s.name, s.color, num(s.order), num(s.metaAt)
+            end
+        end
+    end
+
+    -- Two devices made a list of the same name: the account kept one.
+    for src, dst in pairs(type(ws.list_aliases) == "table" and ws.list_aliases or {}) do
+        if type(src) == "string" and type(dst) == "string" and src ~= Core.DEFAULT_LIST then
+            for _, rec in pairs(watch.players) do
+                if type(rec) == "table" and rec.list == src then rec.list = dst end
+            end
+            watch.lists[src] = nil
+        end
+    end
+
+    local byFold = {}
+    for key in pairs(watch.players) do byFold[asciiFold(key)] = key end
+    for name, s in pairs(type(ws.entries) == "table" and ws.entries or {}) do
+        if type(name) == "string" and type(s) == "table" then
+            local key = watch.players[name] and name or byFold[asciiFold(name)]
+            local rec = key and watch.players[key]
+            local present = s.present ~= false
+            if type(rec) ~= "table" then
+                if present then
+                    watch.players[name] = {
+                        name = name, note = Core.CleanText(s.note, Core.NOTE_MAX),
+                        noteAt = num(s.noteAt), list = type(s.list) == "string" and s.list
+                        or Core.DEFAULT_LIST, listAt = num(s.listAt), presentAt = num(s.presentAt),
+                    }
+                end
+            else
+                if type(s.note) == "string" and num(s.noteAt) >= num(rec.noteAt) then
+                    rec.note, rec.noteAt = Core.CleanText(s.note, Core.NOTE_MAX), num(s.noteAt)
+                end
+                if type(s.list) == "string" and num(s.listAt) >= num(rec.listAt) then
+                    rec.list, rec.listAt = s.list, num(s.listAt)
+                end
+                if num(s.presentAt) >= num(rec.presentAt) then
+                    if present then
+                        rec.deleted, rec.presentAt = nil, num(s.presentAt)
+                    elseif same then
+                        watch.players[key] = nil   -- removed, and the account agrees
+                    end
+                end
+            end
+        end
+    end
+
+    watch.syncAccount, watch.syncEpoch = ws.account, ws.epoch
+    watch.syncedAt = num(ws.server_time)
+    local rej = type(ws.rejected) == "table" and ws.rejected or {}
+    watch.rejected = {
+        lists = type(rej.lists) == "table" and #rej.lists or 0,
+        entries = type(rej.entries) == "table" and #rej.entries or 0,
+    }
+    return true
+end
+
+-- Alts of listed players, from the account copy: { [altKey] = listedKey }.
+-- Only for the copy this table was merged with — another account's alts are
+-- not ours to show — and never for a name that is itself on a list.
+function Core.AltsIndex(watch, ws, realm)
+    local out = {}
+    if type(watch) ~= "table" or watch.sync ~= true or type(ws) ~= "table"
+            or type(ws.alts) ~= "table" or ws.account ~= watch.syncAccount then
+        return out
+    end
+    local byFold = {}
+    for key, rec in pairs(watch.players or {}) do
+        if live(rec) then byFold[asciiFold(key)] = key end
+    end
+    for listed, alts in pairs(ws.alts) do
+        local key = type(listed) == "string" and byFold[asciiFold(listed)]
+        if key and type(alts) == "table" then
+            for _, alt in ipairs(alts) do
+                local k = Core.NormalizeName(alt, realm)
+                if k and not byFold[asciiFold(k)] and not out[k] then out[k] = key end
+            end
+        end
+    end
+    return out
+end
+
+-- The scoreboard rows that are on the player's lists, directly or as an alt
+-- of a listed player. Sorted by list (display order), then enemies first,
+-- then name. `alts` from Core.AltsIndex.
+function Core.FilterLists(rows, watch, alts, mySide, realm, myCanonicalName)
+    local players = {}
+    if type(rows) ~= "table" or type(watch) ~= "table" or type(watch.players) ~= "table" then
+        return players
+    end
+    local byFold = {}
+    for key, rec in pairs(watch.players) do
+        if live(rec) then byFold[asciiFold(key)] = key end
+    end
+    if next(byFold) == nil then return players end
+    local orderOf = {}
+    for i, l in ipairs(Core.ListsInOrder(watch)) do orderOf[l.id] = i end
+    local seen = {}
+    for _, row in ipairs(rows) do
+        if type(row) == "table" and validName(row.name) then
+            local key = Core.NormalizeName(row.name, realm)
+            if key and not seen[key] and key ~= myCanonicalName then
+                local listed = byFold[asciiFold(key)]
+                local altOf = nil
+                if not listed and type(alts) == "table" and alts[key] then
+                    listed, altOf = alts[key], alts[key]
+                end
+                local rec = listed and watch.players[listed]
+                if live(rec) then
+                    seen[key] = true
+                    local listId = Core.ResolveList(watch, rec.list)
+                    players[#players + 1] = {
+                        name = row.name, canonicalName = key, classToken = row.classToken,
+                        faction = row.faction,
+                        side = (mySide ~= nil and row.faction ~= nil and row.faction == mySide)
+                               and "ally" or "enemy",
+                        sideKnown = mySide ~= nil and row.faction ~= nil,
+                        list = listId, listOrder = orderOf[listId] or 0,
+                        listed = listed, altOf = altOf, note = rec.note or "",
+                    }
+                end
+            end
+        end
+    end
+    table.sort(players, function(a, b)
+        if a.listOrder ~= b.listOrder then return a.listOrder < b.listOrder end
+        if a.side ~= b.side then return a.side == "enemy" end
+        return a.canonicalName < b.canonicalName
+    end)
+    return players
+end
+
+function Core.ListSignature(players)
+    local parts = {}
+    for i, p in ipairs(players or {}) do
+        parts[i] = tostring(p.name or "") .. "\30" .. tostring(p.side or "")
+                   .. "\30" .. tostring(p.list or "") .. "\30" .. tostring(p.altOf or "")
+    end
+    return table.concat(parts, "\31")
 end
 
 -- ── Watched guilds ───────────────────────────────────────────────────────

@@ -207,6 +207,13 @@ f:SetScript("OnEvent", function(self, event, arg1, ...)
             ns.ApplyLanguage(ns.Database:GetSetting("language") or "auto")
         end
         ns.Privacy:Init()
+        -- Personal lists: bring the table to version 2 and merge the account
+        -- copy the Uploader left in WatchSync.lua. Before this point the
+        -- SavedVariable does not exist yet.
+        if ns.MyLists then
+            pcall(ns.MyLists.OnAddonLoaded, ns.MyLists)
+            ns.MyLists._loaded = true
+        end
         prnt(("v%s loaded. %s: %d"):format(
             VERSION, L["Players in DB"], ns.Database:CountPlayers()))
         catalogStatusLine(false)
@@ -458,6 +465,8 @@ SlashCmdList["PREMADEIQ"] = function(msg)
         cmdDebug(arg)
     elseif cmd == "uploader" then
         cmdUploader()
+    elseif cmd == "lists" or cmd == "list" then
+        if ns.MyLists and ns.MyLists._loaded then ns.MyLists:Toggle() end
     elseif cmd == "version" then
         prnt(("v%s"):format(VERSION))
     elseif cmd == "options" or cmd == "config" or cmd == "settings" then

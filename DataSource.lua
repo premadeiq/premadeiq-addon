@@ -1,7 +1,7 @@
 -- DataSource.lua — keep the Uploader's data through an addon update.
 --
--- The Uploader writes four data files: catalog, winrates, guild map, upload
--- cursor. An addon manager replaces this folder on every update, and the zip
+-- The Uploader writes five data files: catalog, winrates, guild map, upload
+-- cursor, personal lists. An addon manager replaces this folder on every update, and the zip
 -- ships neutral stubs of those files, so each update used to leave the addon
 -- running on empty data until the Uploader ran again — no premade panel, no
 -- odds line, only match recording.
@@ -21,7 +21,7 @@ local DataSource = {}
 ns.DataSource = DataSource
 
 DataSource.ADDON = "PremadeIQ_Data"
-DataSource.SETS = { "KnownPremades", "PlayerStats", "GuildMap" }
+DataSource.SETS = { "KnownPremades", "PlayerStats", "GuildMap", "WatchSync" }
 
 -- How new a copy is: its generated_at (a stub carries 0). -1 when there is no
 -- table at all — a data file with a syntax error simply leaves its global unset.

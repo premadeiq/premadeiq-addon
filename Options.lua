@@ -326,6 +326,13 @@ local watchHeader = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalMed1")
 watchHeader:SetPoint("TOPLEFT", panel, "TOPLEFT", RIGHT_COLUMN_X, -56)
 watchHeader:SetTextColor(1, 0.82, 0)
 
+local watchOpenLists = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+watchOpenLists:SetSize(110, 22)
+watchOpenLists:SetPoint("LEFT", watchHeader, "RIGHT", 10, 0)
+watchOpenLists:SetScript("OnClick", function()
+    if ns.MyLists and ns.MyLists._loaded then ns.MyLists:OpenManager() end
+end)
+
 local watchHint = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
 watchHint:SetPoint("TOPLEFT", watchHeader, "BOTTOMLEFT", 0, -6)
 watchHint:SetWidth(290)
@@ -371,16 +378,9 @@ watchScroll:SetScrollChild(watchContent)
 
 local watchRows = {}
 
+-- Version 2 (named lists, notes): MyLists.lua and PremadeTargetsCore.
 local function watchTable()
-    if type(PremadeIQ_Watch) ~= "table" then
-        PremadeIQ_Watch = { version = 1, players = {}, guilds = {} }
-    end
-    if type(PremadeIQ_Watch.players) ~= "table" then
-        PremadeIQ_Watch.players = {}
-    end
-    if type(PremadeIQ_Watch.guilds) ~= "table" then
-        PremadeIQ_Watch.guilds = {}
-    end
+    PremadeIQ_Watch = ns.PremadeTargetsCore.WatchEnsure(PremadeIQ_Watch)
     return PremadeIQ_Watch
 end
 
@@ -390,6 +390,8 @@ end
 -- replays it on PLAYER_REGEN_ENABLED. Calling RefreshLayout here would be a
 -- silent no-op for the whole fight.
 local function watchApply()
+    -- The lists window and its manager follow too (they rescan the board).
+    if ns.MyLists and ns.MyLists.Changed then return ns.MyLists:Changed() end
     local targets = ns.PremadeTargets
     if targets and targets.RefreshFromScoreboard then
         targets:RefreshFromScoreboard(true, false)
@@ -407,6 +409,14 @@ local function watchRow(i)
     row.text:SetPoint("LEFT", row, "LEFT", 2, 0)
     row.text:SetJustifyH("LEFT")
     row.text:SetWidth(210)
+    if row.text.SetWordWrap then row.text:SetWordWrap(false) end
+    -- A player row opens that player in the lists manager (note, list).
+    row:EnableMouse(true)
+    row:SetScript("OnMouseUp", function(self)
+        if self.kind == "player" and ns.MyLists and ns.MyLists._loaded then
+            ns.MyLists:OpenManager(self.key)
+        end
+    end)
     row.del = CreateFrame("Button", nil, row, "UIPanelCloseButton")
     row.del:SetSize(20, 20)
     row.del:SetPoint("RIGHT", row, "RIGHT", 0, 0)
@@ -449,12 +459,16 @@ refreshWatch = function()
         entries[#entries + 1] = { key = key, kind = "guild", text = text }
     end
     for _, key in ipairs(keys) do
-        entries[#entries + 1] = { key = key, kind = "player", text = key }
+        local rec = watch.players[key]
+        local text = "|cff" .. Core.ListColor(watch, rec.list) .. "•|r " .. key
+        if rec.note and rec.note ~= "" then text = text .. "  |cff909090" .. rec.note .. "|r" end
+        entries[#entries + 1] = { key = key, kind = "player", text = text }
     end
     local y = 0
     for i, e in ipairs(entries) do
         local row = watchRow(i)
         row.key = e.key
+        row.kind = e.kind
         row.del.key = e.key
         row.del.kind = e.kind
         row.text:SetText(e.text)
@@ -552,6 +566,7 @@ function panel:ApplyStrings()
     btnReset:SetText(L["OptResetBtn"])
     linksHeader:SetText(L["OptLinksHeader"])
     watchHeader:SetText(L["OptWatchHeader"])
+    watchOpenLists:SetText(L["OptWatchOpenLists"])
     watchHint:SetText(L["OptWatchHint"])
     watchAdd:SetText(L["OptWatchAdd"])
     watchAddGuild:SetText(L["OptWatchAddGuild"])

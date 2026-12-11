@@ -1232,6 +1232,7 @@ function Targets:RefreshFromScoreboard(force, requestData)
         -- Out of the battleground: drop the odds too, or the next match opens
         -- showing the previous one's chances.
         self:ResetForecast()
+        if ns.MyLists then pcall(ns.MyLists.OnScan, ns.MyLists, nil) end
         return self:ApplyPlayers({})
     end
 
@@ -1292,12 +1293,23 @@ function Targets:RefreshFromScoreboard(force, requestData)
         ownCanonicalName(realm), self:WatchIndex(realm), self:GuildMatcher()
     )
     self._scanning = false
+    -- The personal lists window reads the same rows (its own filter: alts,
+    -- list order); its failure must not cost the premade panel its update.
+    if ns.MyLists then
+        pcall(ns.MyLists.OnScan, ns.MyLists, rows, currentSide(), realm, ownCanonicalName(realm))
+    end
     if not ok then return false end
     -- The crew warning rides on this scan: same rows, same side reading
     -- (GetBattlefieldArenaFaction, right for a mercenary viewer too), and it
     -- runs whether or not the panel is shown.
     if ns.MercCrewAlert then pcall(ns.MercCrewAlert.OnPlayers, ns.MercCrewAlert, players) end
-    return self:ApplyPlayers(players)
+    -- Someone who is ONLY on the player's lists belongs to the lists window,
+    -- not here; a premade member or a watched guild stays.
+    local shown = {}
+    for _, p in ipairs(players) do
+        if not (p.isWatched and not p.inCatalog and not p.watchGuild) then shown[#shown + 1] = p end
+    end
+    return self:ApplyPlayers(shown)
 end
 
 function Targets:OnPlayerRegenEnabled()
