@@ -16,5 +16,5 @@ ignore:
   - "*.py"
 
 manual-changelog:
-  filename: CHANGELOG.md
+  filename: CHANGELOG.en.md
   markup-type: markdown
