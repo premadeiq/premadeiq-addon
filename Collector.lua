@@ -275,6 +275,50 @@ local function sweepAllyCrowns()
     end
 end
 
+-- The group we queued with (0.9.69). Inside a battleground the bare group
+-- API answers for the INSTANCE raid, i.e. the whole team, so the home party
+-- has to be asked for by category: its count via GetNumGroupMembers(HOME),
+-- its members by testing each raid unit with UnitInParty(unit, HOME) — the
+-- way Blizzard's QuestSession picks its home-party members. guid+name into
+-- ctx.homeParty, merged by GUID like the ally crowns. The server uses it to
+-- give our group our late-join tag when we came in late together: our own
+-- baseline was taken after all of us were in, so it cannot clear them.
+-- Every read is secret-guarded; a secret answer simply leaves a unit out.
+local HOME_PARTY_MAX = 40
+local function sweepHomeParty()
+    local party = ctx.homeParty
+    if not party or not LE_PARTY_CATEGORY_HOME then return end
+    local n = GetNumGroupMembers(LE_PARTY_CATEGORY_HOME)
+    if (issecretvalue and issecretvalue(n)) or type(n) ~= "number" or n < 2 then
+        return
+    end
+    local prefix, count = "party", 4
+    if IsInRaid() then prefix, count = "raid", (GetNumGroupMembers() or 0) end
+    local have = 0
+    for _ in pairs(party) do have = have + 1 end
+    for i = 1, count do
+        if have >= HOME_PARTY_MAX then return end
+        local u = prefix .. i
+        if UnitExists(u)
+            and not notSecretTrue(UnitIsUnit(u, "player"))
+            and notSecretTrue(UnitInParty(u, LE_PARTY_CATEGORY_HOME)) then
+            local guid = UnitGUID(u)
+            local name = GetUnitName(u, true)
+            if guid and name
+                and not (issecretvalue and (issecretvalue(guid) or issecretvalue(name))) then
+                if not name:find("-", 1, true) then
+                    local realm = GetRealmName()
+                    if realm and realm ~= "" then
+                        name = name .. "-" .. realm:gsub(" ", "")
+                    end
+                end
+                if not party[guid] then have = have + 1 end
+                party[guid] = name
+            end
+        end
+    end
+end
+
 -- =========================================================================
 -- Surviving a /reload  (see docs/plans/plan-2026-08-08-startedat-persistence.md)
 --
@@ -398,6 +442,8 @@ local function persistActiveMatch()
         -- The presence log (0.9.67) by reference: the same table keeps filling
         -- after this call, and SavedVariables serialise it as it stands.
         presence      = ctx.presence,
+        -- Our queue group (0.9.69), by reference like the presence log.
+        homeParty     = ctx.homeParty,
     }
 end
 
@@ -479,6 +525,10 @@ function Collector:RestoreContext()
     ctx.forecast      = ctx.forecast or saved.forecast
     ctx.presence      = ctx.presence or saved.presence
     if ctx.presence then Collector:StartPresenceTicker() end
+    -- The crown ticker does not come back after a /reload, so sweep once
+    -- here; the end-of-match capture sweeps again.
+    ctx.homeParty     = ctx.homeParty or saved.homeParty or {}
+    sweepHomeParty()
     -- A forecast frozen from here on was frozen on a battle already running,
     -- not on the board a player sees at the start. RecordForecast says so.
     ctx.restored      = true
@@ -532,6 +582,8 @@ function Collector:OnMatchActive()
         matchType  = (C_PvP.GetCurrentMatchType and C_PvP.GetCurrentMatchType()) or nil,
         -- Premade detection: lock the party GUIDs we entered with
         premadeGUIDs = {},
+        -- Our queue group (0.9.69), see sweepHomeParty.
+        homeParty  = {},
         -- Mid-match snapshots {takenAt, players: [{guid, dmg, heal, kb, deaths, objective, faction}]}
         snapshots  = {},
     }
@@ -575,6 +627,7 @@ function Collector:OnMatchActive()
         local me = UnitGUID("player")
         if me then ctx.premadeGUIDs[me] = true end
     end
+    sweepHomeParty()
 
     -- Start periodic mid-match snapshot ticker. C_Timer.NewTicker repeats
     -- indefinitely until :Cancel() — we cancel on PVP_MATCH_COMPLETE and on
@@ -616,6 +669,7 @@ function Collector:OnMatchActive()
         -- merge by GUID), then roughly once a minute.
         if crownTick % ALLY_SWEEP_TICKS == 1 then
             sweepAllyCrowns()
+            sweepHomeParty()
         end
     end)
 
@@ -1417,6 +1471,14 @@ function Collector:SnapshotMatch(statsSecret)
         ctx.stampTicker:Cancel()
         ctx.stampTicker = nil
     end
+    sweepHomeParty()
+    local homeParty
+    if ctx.homeParty and next(ctx.homeParty) then
+        homeParty = {}
+        for guid, name in pairs(ctx.homeParty) do
+            homeParty[#homeParty + 1] = { guid = guid, name = name }
+        end
+    end
     local allyCrowns
     if ctx.allyCrowns and next(ctx.allyCrowns) then
         allyCrowns = {}
@@ -1478,6 +1540,9 @@ function Collector:SnapshotMatch(statsSecret)
         -- otherwise has to guess it from how often a character turns up on
         -- the uploader's boards, and a duo partner turns up just as often.
         selfGUID      = UnitGUID("player"),
+        -- The group we queued with (addon >= 0.9.69), guid+name, ourselves
+        -- excluded. nil when we queued alone. See sweepHomeParty.
+        homeParty     = homeParty,
     })
 
     if ns.Deserter then ns.Deserter:Reset() end

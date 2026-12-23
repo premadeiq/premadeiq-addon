@@ -113,7 +113,7 @@ local MAX_HONOR = 100000
 -- Copy of player_stats.MODEL_HONOR (fit of 2026-12-03). Kept in step by
 -- tests/test_stats_version_contract.py. Do NOT raise `accuracy` here before the
 -- live audit has measured battles that ran on board honor (plan 2026-12-04).
-local BUILTIN_HONOR = { wr = 0.255054, new = -0.053704, honor = 0.228133, scale = 1.0, ourSide = 0.515695, accuracy = 73, min_honor = 8 }
+local BUILTIN_HONOR = { wr = 0.255054, new = -0.053704, honor = 0.228133, scale = 0.546, ourSide = 0.494, accuracy = 72, min_honor = 8 }
 
 -- A level from the board or nil. Order matters: a secret value may not even be
 -- compared, so type and secrecy are checked before any arithmetic.

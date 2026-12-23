@@ -200,6 +200,10 @@ function Database:IncrementMatch(info)
         -- is the uploader. Game data only, like every other guid here. nil
         -- from older clients.
         selfGUID      = info.selfGUID,
+        -- Our queue group (addon >= 0.9.69): [{guid, name}], ourselves
+        -- excluded; nil when we queued alone. Lets the server give our group
+        -- our late-join tag when we came in late together.
+        homeParty     = info.homeParty,
     })
     while #self.db.matchLog > MAX_MATCH_LOG do
         table.remove(self.db.matchLog, 1)

@@ -2,6 +2,14 @@
 
 All notable changes are documented here. Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning — [SemVer](https://semver.org/).
 
+## [0.9.69] — 2026-12-24
+
+### Changed
+- **"Late join" for the group you queued with.** When you join a battle in
+  progress together with your group, the battle page on the site now marks
+  your groupmates as late joiners too, not only you. The addon remembers who
+  you queued with and sends it with the battle. Works for new battles.
+
 ## [0.9.68] — 2026-12-11
 
 ### Added
